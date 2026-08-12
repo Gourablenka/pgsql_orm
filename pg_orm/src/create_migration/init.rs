@@ -27,8 +27,8 @@ impl CreateMigration {
         self.type_list.push(_type);
     }
 
-    pub fn add_table<D: CreateTableTrait>(&mut self) {
-        let base_name = D::Table::table_name().to_string();
+    pub fn add_table<D: PgTable>(&mut self) {
+        let base_name = D::table_name().to_string();
         let prefix = self.migration.get_schema_prefix();
         
         // 1. Calculate the final prefixed name for this table
@@ -37,13 +37,13 @@ impl CreateMigration {
         // 2. Register it so other tables can find it during FK resolution
         self.table_registry.insert(base_name.clone(), prefixed_name);
 
-        let cols: HashMap<String, String> = D::Table::_all_cols().into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let cols: HashMap<String, String> = D::_all_cols().into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         
         let tab = CreateTable::new(
             base_name,
             cols,
-            D::main_ddl().into(),
-            D::fk_list()
+            D::Create::main_ddl().into(),
+            D::Create::fk_list()
                 .iter()
                 .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
                 .collect(),
