@@ -1,0 +1,13 @@
+[package]
+name = "pg_orm_derive"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+pg_orm_codegen = { path = "../pg_orm_codegen" }
+syn = { version = "2.0", features = ["full", "extra-traits"] }
+proc-macro2 = "1.0"
+quote = "1.0"

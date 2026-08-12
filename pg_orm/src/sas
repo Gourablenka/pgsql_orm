@@ -1,0 +1,299 @@
+use proc_macro::TokenStream;
+use quote::quote;
+use syn::{
+    parse_macro_input, punctuated::Punctuated, Data, DeriveInput, Expr, ExprLit, Fields,
+    GenericArgument, Lit, LitStr, Meta, PathArguments, Token, Type,
+};
+
+// ---------------- attr parsing ----------------
+
+fn lit_str(e: &Expr) -> String {
+    match e { Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) => s.value(), _ => panic!("expected string literal") }
+}
+fn lit_int(e: &Expr) -> i64 {
+    match e { Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => i.base10_parse().unwrap(), _ => panic!("expected int literal") }
+}
+
+#[derive(Default)]
+struct ColProps {
+    ty: Option<String>,           // explicit override, skips inference
+    ai: bool,
+    ai_start: Option<i64>,
+    ai_end: Option<i64>,
+    ai_ncriment: Option<i64>,
+    default: Option<String>,
+    pk: bool,
+    fk: Option<(String, String)>,
+    index: bool,
+    index_group: Option<String>,
+    not_null: bool,
+    mutable: bool,
+    checks: Option<String>,
+    tysa: Option<String>,
+}
+
+fn parse_col_props(meta: &Meta) -> ColProps {
+    let mut p = ColProps::default();
+    let Meta::List(list) = meta else { return p };
+    let nested = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .expect("invalid col_props(...)");
+    for item in nested {
+        match &item {
+            Meta::Path(x) if x.is_ident("ai") => p.ai = true,
+            Meta::Path(x) if x.is_ident("pk") => p.pk = true,
+            Meta::Path(x) if x.is_ident("index") => p.index = true,
+            Meta::Path(x) if x.is_ident("not_null") => p.not_null = true,
+            Meta::Path(x) if x.is_ident("mutable") => p.mutable = true,
+            Meta::NameValue(nv) if nv.path.is_ident("ty") => p.ty = Some(lit_str(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("default") => p.default = Some(lit_str(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("ai_start") => p.ai_start = Some(lit_int(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("ai_end") => p.ai_end = Some(lit_int(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("ai_ncriment") => p.ai_ncriment = Some(lit_int(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("index_group") => p.index_group = Some(lit_str(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("checks") => p.checks = Some(lit_str(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("tysa") => p.tysa = Some(lit_str(&nv.value)),
+            Meta::NameValue(nv) if nv.path.is_ident("fk") => {
+                if let Expr::Field(f) = &nv.value {
+                    if let Expr::Path(base) = &*f.base {
+                        let tab = base.path.get_ident().unwrap().to_string();
+                        let col = match &f.member {
+                            syn::Member::Named(id) => id.to_string(),
+                            _ => panic!("fk column must be named"),
+                        };
+                        p.fk = Some((tab, col));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    p
+}
+
+fn parse_name_attr(attrs: &[syn::Attribute], name: &str) -> Option<String> {
+    attrs.iter().find(|a| a.path().is_ident(name)).map(|a| {
+        let lit: LitStr = a.parse_args().unwrap_or_else(|_| panic!("{name}(\"...\") expected"));
+        lit.value()
+    })
+}
+
+// ---------------- Rust type -> Postgres type inference ----------------
+
+enum PgSrc {
+    Lit(&'static str),   // known at macro-expansion time
+    Custom(Type),        // resolve via <Ty as PgType>::type_name() at runtime
+}
+
+fn unwrap_option(ty: &Type) -> (bool, Type) {
+    if let Type::Path(tp) = ty {
+        if let Some(seg) = tp.path.segments.last() {
+            if seg.ident == "Option" {
+                if let PathArguments::AngleBracketed(ab) = &seg.arguments {
+                    if let Some(GenericArgument::Type(inner)) = ab.args.first() {
+                        return (true, inner.clone());
+                    }
+                }
+            }
+        }
+    }
+    (false, ty.clone())
+}
+
+fn infer_pg_type(ty: &Type) -> PgSrc {
+    if let Type::Path(tp) = ty {
+        let seg = tp.path.segments.last().unwrap();
+        let name = seg.ident.to_string();
+        if name == "Vec" {
+            if let PathArguments::AngleBracketed(ab) = &seg.arguments {
+                if let Some(GenericArgument::Type(Type::Path(inner))) = ab.args.first() {
+                    if inner.path.is_ident("u8") { return PgSrc::Lit("BYTEA"); }
+                }
+            }
+            return PgSrc::Custom(ty.clone());
+        }
+        return match name.as_str() {
+            "i16" => PgSrc::Lit("INT2"),
+            "i32" => PgSrc::Lit("INT4"),
+            "i64" => PgSrc::Lit("INT8"),
+            "f32" => PgSrc::Lit("REAL"),
+            "f64" => PgSrc::Lit("DOUBLE PRECISION"),
+            "bool" => PgSrc::Lit("BOOLEAN"),
+            "String" | "str" => PgSrc::Lit("TEXT"),
+            "Uuid" => PgSrc::Lit("UUID"),
+            "NaiveDate" => PgSrc::Lit("DATE"),
+            "NaiveTime" => PgSrc::Lit("TIME"),
+            "NaiveDateTime" => PgSrc::Lit("TIMESTAMP"),
+            "DateTime" => PgSrc::Lit("TIMESTAMPTZ"), // DateTime<Utc/Local/...>
+            "Value" => PgSrc::Lit("JSONB"),           // serde_json::Value
+            "Decimal" => PgSrc::Lit("NUMERIC"),
+            _ => PgSrc::Custom(ty.clone()), // assumed to impl PgType
+        };
+    }
+    PgSrc::Custom(ty.clone())
+}
+
+// ================= #[derive(PgTable)] =================
+
+#[proc_macro_derive(PgTable, attributes(tab_name, col_props))]
+pub fn derive_pg_table(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let ident = &input.ident;
+    let tab_name = parse_name_attr(&input.attrs, "tab_name")
+        .unwrap_or_else(|| ident.to_string().to_lowercase());
+
+    let Data::Struct(data) = &input.data else { panic!("PgTable only supports structs") };
+    let Fields::Named(fields) = &data.fields else { panic!("PgTable requires named fields") };
+
+    let mut pk_col = None;
+    let mut cols_entries = vec![];   // for _all_cols() HashMap
+    let mut fk_entries = vec![];     // for fk_list()
+    let mut col_line_exprs = vec![]; // runtime Vec<String> for ddl()
+    let mut index_line_exprs = vec![];
+
+    for f in &fields.named {
+        let fname = f.ident.as_ref().unwrap().to_string();
+        let props = f.attrs.iter()
+            .find(|a| a.path().is_ident("col_props"))
+            .map(|a| parse_col_props(&a.meta))
+            .unwrap_or_default();
+
+        let (is_option, inner_ty) = unwrap_option(&f.ty);
+
+        // explicit `ty="..."` always wins; else infer from Rust type
+        let src: PgSrc = match &props.ty {
+            Some(s) => PgSrc::Lit(Box::leak(s.clone().into_boxed_str())),
+            None => infer_pg_type(&inner_ty),
+        };
+
+        // --- expr producing the &'static str type name at runtime ---
+        let pg_type_expr = match &src {
+            PgSrc::Lit(s) => quote! { #s },
+            PgSrc::Custom(ty) => quote! { <#ty as PgType>::type_name() },
+        };
+
+        // --- _all_cols() entry: PgTypeCast::Fixed accepts &'static str either way ---
+        cols_entries.push(quote! {
+            m.insert(#fname, crate::pgtype::typecast::PgTypeCast::Fixed(#pg_type_expr));
+        });
+
+        if props.pk { pk_col = Some(fname.clone()); }
+        if let Some((tab, col)) = &props.fk {
+            fk_entries.push(quote! { (#fname, #tab, #col) });
+        }
+
+        // --- suffixes ---
+        let ai_suffix = if props.ai {
+            let start = props.ai_start.unwrap_or(1);
+            let inc = props.ai_ncriment.unwrap_or(1);
+            match props.ai_end {
+                Some(e) => format!(" GENERATED ALWAYS AS IDENTITY (START WITH {start} INCREMENT BY {inc} MAXVALUE {e})"),
+                None => format!(" GENERATED ALWAYS AS IDENTITY (START WITH {start} INCREMENT BY {inc})"),
+            }
+        } else { String::new() };
+
+        let default_suffix = props.default.as_ref().map(|d| format!(" DEFAULT {d}")).unwrap_or_default();
+
+        let null_suffix = if props.pk {
+            " PRIMARY KEY".to_string()
+        } else if props.not_null || !is_option {
+            " NOT NULL".to_string()
+        } else {
+            String::new()
+        };
+
+        let check_suffix = props.checks.as_ref().map(|c| format!(" CHECK ({c})")).unwrap_or_default();
+
+        let fk_suffix = props.fk.as_ref()
+            .map(|(tab, col)| format!(" REFERENCES {tab}({col})"))
+            .unwrap_or_default();
+
+        // one runtime-built line per column: "name TYPE ai default null check fk"
+        col_line_exprs.push(quote! {
+            format!("{} {}{}{}{}{}{}", #fname, #pg_type_expr, #ai_suffix, #default_suffix, #null_suffix, #check_suffix, #fk_suffix)
+        });
+
+        if props.index {
+            let idx = props.index_group.clone().unwrap_or_else(|| format!("idx_{tab_name}_{fname}"));
+            index_line_exprs.push(quote! {
+                format!("CREATE INDEX IF NOT EXISTS {} ON {} ({});", #idx, #tab_name, #fname)
+            });
+        }
+    }
+
+    let pk_lit = pk_col.unwrap_or_else(|| "id".into());
+    let fk_count = fk_entries.len();
+    let col_count = cols_entries.len();
+
+    let expanded = quote! {
+        impl PgTable for #ident {
+            // requires trait sig `const PK: &'static str;` (String has no const ctor)
+            const PK: &'static str = #pk_lit;
+
+            fn table_name() -> &'static str { #tab_name }
+
+            fn _all_cols() -> &'static ::std::collections::HashMap<&'static str, crate::pgtype::typecast::PgTypeCast> {
+                static CELL: ::std::sync::OnceLock<::std::collections::HashMap<&'static str, crate::pgtype::typecast::PgTypeCast>> = ::std::sync::OnceLock::new();
+                CELL.get_or_init(|| {
+                    let mut m = ::std::collections::HashMap::with_capacity(#col_count);
+                    #(#cols_entries)*
+                    m
+                })
+            }
+
+            fn ddl() -> &'static str {
+                static CELL: ::std::sync::OnceLock<String> = ::std::sync::OnceLock::new();
+                CELL.get_or_init(|| {
+                    let cols: Vec<String> = vec![ #(#col_line_exprs),* ];
+                    let mut s = format!("CREATE TABLE IF NOT EXISTS {} (\n  {}\n);", #tab_name, cols.join(",\n  "));
+                    let idxs: Vec<String> = vec![ #(#index_line_exprs),* ];
+                    for i in idxs { s.push('\n'); s.push_str(&i); }
+                    s
+                }).as_str()
+            }
+
+            fn fk_list() -> &'static [(&'static str, &'static str, &'static str)] {
+                const FKS: [(&'static str, &'static str, &'static str); #fk_count] = [ #(#fk_entries),* ];
+                &FKS
+            }
+        }
+    };
+
+    TokenStream::from(expanded)
+}
+
+// ================= #[derive(PgType)] =================
+
+#[proc_macro_derive(PgType, attributes(ty_name, schema, col_props))]
+pub fn derive_pg_type(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let ident = &input.ident;
+    let ty_name = parse_name_attr(&input.attrs, "ty_name").unwrap_or_else(|| ident.to_string().to_lowercase());
+    let schema_lit = parse_name_attr(&input.attrs, "schema");
+
+    let Data::Enum(data) = &input.data else { panic!("PgType only supports enums") };
+
+    let variant_values: Vec<String> = data.variants.iter().map(|v| {
+        let props = v.attrs.iter()
+            .find(|a| a.path().is_ident("col_props"))
+            .map(|a| parse_col_props(&a.meta))
+            .unwrap_or_default();
+        props.tysa.unwrap_or_else(|| v.ident.to_string().to_lowercase())
+    }).collect();
+
+    let enum_body = variant_values.iter().map(|v| format!("'{v}'")).collect::<Vec<_>>().join(", ");
+    let ddl_final = format!("CREATE TYPE {{schema_ty}} AS ENUM ({enum_body});");
+    let schema_expr = match &schema_lit {
+        Some(s) => quote! { Some(#s.to_string()) },
+        None => quote! { None },
+    };
+
+    let expanded = quote! {
+        // pair with #[derive(sqlx::Type)] #[sqlx(type_name = #ty_name, rename_all = "snake_case")]
+        impl PgType for #ident {
+            fn type_name() -> &'static str { #ty_name }
+            fn schema() -> Option<String> { #schema_expr }
+            fn sql_ddl() -> &'static str { #ddl_final }
+        }
+    };
+    TokenStream::from(expanded)
+}

@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "pg_orm",
+    "pg_orm_codegen",
+    "pg_orm_derive"
+, "test_orm"]
+resolver = "3"

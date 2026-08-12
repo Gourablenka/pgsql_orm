@@ -1,0 +1,21 @@
+[package]
+name = "pg_orm"
+version = "0.1.0"
+edition = "2024"
+
+
+[dependencies]
+# Async trait support
+async-trait = "0.1.89"
+dashmap = "6.2.1"
+
+# SQLx for Postgres
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "postgres", "macros"] }
+# Tokio runtime for async
+tokio = { version = "1.52.3", features = ["full"] }
+
+# Optional: Serde if you want to serialize/deserialize enums/structs
+# serde = { version = "1.0", features = ["derive"] }
+thiserror = "1"
+pg_orm_derive = { path = "../pg_orm_derive" }
+rustc-hash= "2.0"
