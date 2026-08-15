@@ -1,35 +1,56 @@
-pg_orm Documentation
+<div align="center">
 
+# pg_orm
 
+**A lightning-fast, schema-aware, macro-driven PostgreSQL ORM for Rust.**
 
-A lightning-fast, schema-aware, macro-driven PostgreSQL ORM for Rust, built on top of sqlx. It provides compile-time query building, automatic DDL generation, dynamic tenant prefixing, and seamless partition management.
+Built on top of [`sqlx`](https://github.com/launchbadge/sqlx) — compile-time query building, automatic DDL generation, dynamic tenant prefixing, and seamless partition management.
 
-Table of Contents
-Defining Types (Enums)
+[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org)
+[![PostgreSQL](https://img.shields.io/badge/postgres-13%2B-336791.svg)](https://www.postgresql.org)
+[![sqlx](https://img.shields.io/badge/built%20on-sqlx-blue.svg)](https://github.com/launchbadge/sqlx)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](#license)
 
-Defining Tables
+</div>
 
-Insertions
+---
 
-Selecting & Joining
+## Table of Contents
 
-Updates
+- [Features](#features)
+- [Defining Types (Enums)](#1-defining-types-enums)
+- [Defining Tables](#2-defining-tables)
+- [Insertions](#3-insertions)
+- [Selecting & Joining](#4-selecting--joining)
+- [Updates](#5-updates)
+- [Deletions](#6-deletions)
+- [Advanced Filtering (Where Clauses)](#7-advanced-filtering-where-clauses)
+- [Migrations & DDL Generation](#8-migrations--ddl-generation)
+- [LLM Context Prompts](#9-llm-context-prompts)
+  - [Standard Context](#-standard-llm-context-prompt)
+  - [Ultra-Condensed Context](#-ultra-condensed-llm-context--300-tokens)
+- [License](#license)
 
-Deletions
+---
 
-Advanced Filtering (Where Clauses)
+## Features
 
-Migrations & DDL Generation
+- 🔒 **Compile-time query building** — column and type errors caught before you ship
+- 🧬 **Macro-driven schema** — `#[PgTable]` / `#[PgType]` auto-generate DDL, DTOs, and column markers
+- 🏢 **Multi-tenant aware** — dynamic tenant prefixing baked into the query layer
+- 🗂️ **Partition management** — declarative `#[partition = "..."]` support
+- 🧩 **Rich operator set** — standard, JSONB, and LTREE operators out of the box
+- 🛡️ **Safe deletes by default** — unconditional wipes require explicit opt-in
 
-🤖 Standard LLM Context Prompt
+---
 
-⚡ Ultra-Condensed LLM Context (< 300 Tokens)
+## 1. Defining Types (Enums)
 
-1. Defining Types (Enums)
-Use the #[PgType] attribute macro for custom PostgreSQL Enums or Composite Types.
-✨ Magic: The macro automatically injects #[derive(Debug, Clone, Default, serde::Deserialize, sqlx::Type)] and the #[sqlx(type_name = "...")] mapping into your struct!
+Use the `#[PgType]` attribute macro for custom PostgreSQL Enums or Composite Types.
 
-Rust
+> ✨ **Magic:** the macro auto-injects `#[derive(Debug, Clone, Default, serde::Deserialize, sqlx::Type)]` and the `#[sqlx(type_name = "...")]` mapping for you.
+
+```rust
 use pg_orm_derive::PgType;
 
 #[PgType]
@@ -39,16 +60,20 @@ pub enum Status {
     #[default]
     Dead,
 }
-2. Defining Tables
-Use the #[PgTable] attribute macro to define tables.
-✨ Magic: The macro automatically injects #[derive(Debug, Clone, sqlx::FromRow)] into your struct, and auto-qualifies custom types!
+```
 
-Rust
+## 2. Defining Tables
+
+Use the `#[PgTable]` attribute macro to define tables.
+
+> ✨ **Magic:** the macro auto-injects `#[derive(Debug, Clone, sqlx::FromRow)]` and auto-qualifies custom types.
+
+```rust
 use pg_orm_derive::PgTable;
 
 #[PgTable]
-#[pgtn = "users"] // Base table name
-#[partition = "Hash(id)"] // Optional partitioning
+#[pgtn = "users"]              // Base table name
+#[partition = "Hash(id)"]      // Optional partitioning
 pub struct User {
     #[pgsql(pk, ai)] // Primary Key, Auto-Increment
     pub id: i64,
@@ -56,7 +81,7 @@ pub struct User {
     #[pgsql(unique, index, index_type = "hash")] // Unique constraint, HASH index
     pub email: String,
 
-    #[pgsql(not_null = false, index_group = "date_ref", index_type = "gist")] 
+    #[pgsql(not_null = false, index_group = "date_ref", index_type = "gist")]
     pub bio: Option<String>,
 
     #[pgsql(check = "amount >= 0")] // Multi-column or single column checks
@@ -64,18 +89,19 @@ pub struct User {
 
     pub role: Status, // Custom PgType (auto-imported by the macro!)
 }
+```
+
 Behind the scenes, this generates:
 
-InsertUser and UpdateUser structs (with Default derived).
+- `InsertUser` and `UpdateUser` structs (with `Default` derived)
+- A column module (e.g. `column::id`, `column::email`) for type-safe query building
+- Full DDL generation instructions
 
-A column module (e.g., column::id, column::email) for type-safe query building.
+## 3. Insertions
 
-Full DDL generation instructions.
+The macro generates an `Insert{TableName}` struct. Use it to insert rows.
 
-3. Insertions
-The macro generates an Insert{TableName} struct. Use it to insert rows.
-
-Rust
+```rust
 // Initialize using the generated Insert struct
 let new_user = InsertUser {
     email: "test@example.com".to_string(),
@@ -89,10 +115,13 @@ let user: User = User::insert(new_user)
     .returning(&["*"])
     .exec(&pool, &migration_state)
     .await?;
-4. Selecting & Joining
-Use Table::find() to start a select query. Use the generated column::* markers for type-safe filtering.
+```
 
-Rust
+## 4. Selecting & Joining
+
+Use `Table::find()` to start a select query. Use the generated `column::` markers for type-safe filtering.
+
+```rust
 // Simple Select
 let active_users: Vec<User> = User::find()
     .filter(column::role.eq(Status::Active))
@@ -109,14 +138,16 @@ let single_user: Option<User> = User::find()
 let users_with_posts = User::find()
     .inner_join_related::<Post>() // Uses fk_list() relationships automatically
     .filter(column::role.eq(Status::Active))
-    // Filter on the joined table's columns:
-    .filter_joined::<Post>(post_column::published.eq(true))
+    .filter_joined::<Post>(post_column::published.eq(true)) // Filter on joined table
     .all(&pool, &migration_state)
     .await?;
-5. Updates
-Updates use the generated Update{TableName} struct. Fields are wrapped in Option/SetVal behind the scenes, so only the fields you explicitly set are updated.
+```
 
-Rust
+## 5. Updates
+
+Updates use the generated `Update{TableName}` struct. Fields are wrapped in `Option`/`SetVal` behind the scenes, so only the fields you explicitly set are updated.
+
+```rust
 let mut update_data = UpdateUser::default();
 update_data.bio = Some("Updated Bio!".to_string()).into();
 
@@ -126,10 +157,13 @@ let updated_user: User = User::update(update_data)
     .returning(&["*"])
     .fetch_one(&pool, &migration_state)
     .await?;
-6. Deletions
-By default, deletions require a .filter() to prevent accidental table wipes.
+```
 
-Rust
+## 6. Deletions
+
+By default, deletions require a `.filter()` to prevent accidental table wipes.
+
+```rust
 // Delete and get rows affected
 let deleted_count = User::delete()
     .filter(column::id.eq(5))
@@ -145,10 +179,13 @@ let deleted_ids: Vec<(i64,)> = User::delete()
 
 // Unconditional wipe (requires explicit opt-in)
 User::delete().allow_unconditional().exec(&pool, &migration_state).await?;
-7. Advanced Filtering (Where Clauses)
-All columns implement ColumnTrait, granting access to a rich set of SQL operators:
+```
 
-Rust
+## 7. Advanced Filtering (Where Clauses)
+
+All columns implement `ColumnTrait`, granting access to a rich set of SQL operators:
+
+```rust
 // Standard
 column::age.eq(30)
 column::age.gt(18)
@@ -167,8 +204,8 @@ column::age.between(18, 35)
 
 // Text & Pattern Matching
 column::email.like("%@gmail.com".to_string())
-column::email.ilike("%admin%".to_string()) // Case insensitive
-column::email.regex("^a.*".to_string())    // Regex (Postgres ~)
+column::email.ilike("%admin%".to_string())   // Case insensitive
+column::email.regex("^a.*".to_string())      // Regex (Postgres ~)
 
 // JSONB Operators
 column::tags.jsonb_contains(json_value)
@@ -176,9 +213,11 @@ column::tags.jsonb_has_key("is_admin".to_string())
 
 // LTREE Operators
 column::path.ltree_descendant_of("Top.Science".to_string())
-Complex AND/OR Logic:
+```
 
-Rust
+**Complex AND/OR Logic:**
+
+```rust
 use pg_orm::Condition;
 
 // (role = 'Active' OR age > 18) AND bio IS NOT NULL
@@ -189,10 +228,13 @@ let query = User::find()
             .add(column::age.gt(18))
     )
     .filter(column::bio.is_not_null());
-8. Migrations & DDL Generation
-The framework acts as the single source of truth for your schema. CreateMigration dynamically resolves foreign key prefixes and generates the full CREATE TABLE and CREATE TYPE SQL.
+```
 
-Rust
+## 8. Migrations & DDL Generation
+
+The framework acts as the single source of truth for your schema. `CreateMigration` dynamically resolves foreign key prefixes and generates the full `CREATE TABLE` and `CREATE TYPE` SQL.
+
+```rust
 use pg_orm::create_migration::CreateMigration;
 
 let mut migrator = CreateMigration::new(current_migration_state);
@@ -201,86 +243,81 @@ let mut migrator = CreateMigration::new(current_migration_state);
 migrator.add_type::<Status>();
 
 // Add Tables
-migrator.add_table::<User::Create>();
-migrator.add_table::<Post::Create>();
+migrator.add_table::<User>(Create::Yes);
+migrator.add_table::<Post>(Create::Yes);
 
 // Generate the massive SQL string
 let full_sql_script = migrator.prepare();
 
 // Execute against DB
 sqlx::query(&full_sql_script).execute(&pool).await?;
-9. 🤖 Standard LLM Context Prompt
-(Copy and paste this section into a new LLM chat to give it instant context on how to write code for this framework).
-
-Plaintext
-# Context: Custom Rust PostgreSQL ORM Framework
-
-I am using a custom Rust ORM built on top of `sqlx`. Please follow these exact rules when generating code for database operations:
-
-## 1. Table Definitions
-- Use the `#[PgTable]` attribute macro to define tables. Do NOT manually add `#[derive(Clone, Debug, sqlx::FromRow)]` (the attribute macro auto-injects them).
-- Use `#[pgtn = "table_name"]`.
-- Use `#[pgsql(...)]` for constraints: `pk`, `ai`, `unique`, `not_null = false`, `fk = "table.col"`, `index`, `index_type="gin"`, `check="val > 0"`.
-- Example:
-  ```rust
-  #[PgTable]
-  #[pgtn = "users"]
-  pub struct User {
-      #[pgsql(pk, ai)] pub id: i64,
-      #[pgsql(unique)] pub email: String,
-      pub role: Status, // Custom types are auto-qualified by the macro
-  }
-2. Type Definitions (Enums)
-Use the #[PgType] attribute macro for Enums. Do NOT manually add #[derive(Clone, Debug, Default, sqlx::Type)] or #[sqlx(type_name="...")] (the attribute macro auto-injects them based on your name arg).
-
-You MUST provide #[pgtype(name = "enum_name", public = true)].
-
-Example:
-
-Rust
-#[PgType]
-#[pgtype(name = "status", public = true)]
-pub enum Status { Active, #[default] Dead }
-3. Query Building
-The macro generates Insert{Model} and Update{Model} structs automatically (e.g., InsertUser).
-
-It generates a column module for type-safe filtering (e.g., column::id, column::email).
-
-Filter Operators: Use .eq(), .gt(), .is_null(), .is_in(vec![...]), .between(low, high), .ilike(), .regex(), .jsonb_contains(), .ltree_descendant_of().
-
-Insert:
-
-Rust
-let user = User::insert(InsertUser { email: "a@b.com".to_string(), ..Default::default() })
-    .returning(&["*"])
-    .exec(&pool, &mig).await?;
-Select:
-
-Rust
-let users = User::find().filter(column::email.eq("a@b.com".to_string())).all(&pool, &mig).await?;
-Update:
-
-Rust
-let mut data = UpdateUser::default();
-data.email = Some("new@b.com".to_string()).into(); // Updates use SetVal wrappers
-User::update(data).filter(column::id.eq(1)).exec(&pool, &mig).await?;
-Delete:
-
-Rust
-User::delete().filter(column::id.eq(1)).exec(&pool, &mig).await?;
-4. Execution Arguments
-All query executor methods (.exec(), .all(), .one(), .fetch_one(), .fetch_all()) take TWO arguments: (&pool, &migration_state).
-
-Never use standard sqlx::query! macros for these managed tables. Always use the ORM's builder pattern.
-
+```
 
 ---
 
-## 10. ⚡ Ultra-Condensed LLM Context (< 300 Tokens)
+## 9. LLM Context Prompts
 
-*(If you have strict context limits, use this ultra-dense version instead).*
+Copy either section below into a new LLM chat to give it instant context on how to write code for this framework.
 
-```text
+### 🤖 Standard LLM Context Prompt
+
+```
+Context: Custom Rust PostgreSQL ORM Framework
+I am using a custom Rust ORM built on top of sqlx. Please follow these exact rules when generating code for database operations:
+
+1. Table Definitions
+Use the #[PgTable] attribute macro to define tables. Do NOT manually add #[derive(Clone, Debug, sqlx::FromRow)] (the attribute macro auto-injects them).
+Use #[pgtn = "table_name"].
+Use #[pgsql(...)] for constraints: pk, ai, unique, not_null = false, fk = "table.col", index, index_type="gin", check="val > 0".
+
+Example:
+#[PgTable]
+#[pgtn = "users"]
+pub struct User {
+    #[pgsql(pk, ai)] pub id: i64,
+    #[pgsql(unique)] pub email: String,
+    pub role: Status, // Custom types are auto-qualified by the macro
+}
+
+2. Type Definitions (Enums)
+Use the #[PgType] attribute macro for Enums. Do NOT manually add #[derive(Clone, Debug, Default, sqlx::Type)] or #[sqlx(type_name="...")] (the attribute macro auto-injects them based on your name arg).
+You MUST provide #[pgtype(name = "enum_name", public = true)].
+
+Example:
+#[PgType]
+#[pgtype(name = "status", public = true)]
+pub enum Status { Active, #[default] Dead }
+
+3. Query Building
+The macro generates Insert{Model} and Update{Model} structs automatically (e.g., InsertUser).
+It generates a column module for type-safe filtering (e.g., column::id, column::email).
+Filter Operators: Use .eq(), .gt(), .is_null(), .is_in(vec![...]), .between(low, high), .ilike(), .regex(), .jsonb_contains(), .ltree_descendant_of().
+
+Insert:
+let user = User::insert(InsertUser { email: "a@b.com".to_string(), ..Default::default() })
+    .returning(&["*"]).exec(&pool, &mig).await?;
+
+Select:
+let users = User::find().filter(column::email.eq("a@b.com".to_string())).all(&pool, &mig).await?;
+
+Update:
+let mut data = UpdateUser::default();
+data.email = Some("new@b.com".to_string()).into(); // Updates use SetVal wrappers
+User::update(data).filter(column::id.eq(1)).exec(&pool, &mig).await?;
+
+Delete:
+User::delete().filter(column::id.eq(1)).exec(&pool, &mig).await?;
+
+4. Execution Arguments
+All query executor methods (.exec(), .all(), .one(), .fetch_one(), .fetch_all()) take TWO arguments: (&pool, &migration_state).
+Never use standard sqlx::query! macros for these managed tables. Always use the ORM's builder pattern.
+```
+
+### ⚡ Ultra-Condensed LLM Context (< 300 Tokens)
+
+*(Use this if you have strict context limits.)*
+
+````
 # Custom Rust `pg_orm` (sqlx) Context
 Macros auto-inject derives (Debug, Clone, sqlx::FromRow/Type, etc.). Do not add manually.
 
@@ -299,29 +336,35 @@ pub struct User {
     pub tags: sqlx::types::Json<serde_json::Value>,
     pub path: crate::pg_mod::types::ltree::Ltree<String>,
 }
+```
 Auto-generates: InsertUser, UpdateUser, and column::* markers.
 
-3. Queries (Executors need (&pool, &mig)):
+**3. Queries** (Executors need `(&pool, &mig)`):
 
 Insert:
-User::insert(InsertUser { email: "a".into(), ..Default::default() }).returning(&["*"]).exec(&pool, &mig).await?;
+`User::insert(InsertUser { email: "a".into(), ..Default::default() }).returning(&["*"]).exec(&pool, &mig).await?;`
 
 Select/Join:
-User::find().inner_join_related::<Post>().filter(column::id.eq(1)).all(&pool, &mig).await?;
+`User::find().inner_join_related::<Post>().filter(column::id.eq(1)).all(&pool, &mig).await?;`
 
 Update (Uses SetVal wrappers):
-let mut u = UpdateUser::default(); u.email = Some("b".into()).into();
+```rust
+let mut u = UpdateUser::default();
+u.email = Some("b".into()).into();
 User::update(u).filter(column::id.is_in(vec![1])).exec(&pool, &mig).await?;
+```
 
 Delete:
-User::delete().filter(column::bio.is_not_null()).exec(&pool, &mig).await?;
+`User::delete().filter(column::bio.is_not_null()).exec(&pool, &mig).await?;`
 
-4. Operators (column::col_name.operator(...)):
+**4. Operators** (`column::col_name.operator(...)`):
+- Standard: `.eq()`, `.gt()`, `.like()`, `.ilike()`, `.is_in()`, `.between()`, `.is_null()`, `.regex()`
+- JSONB: `.jsonb_contains()`, `.jsonb_has_key()`, `.jsonb_concat()` (use for updates to append)
+- LTREE: `.ltree_ancestor_of()`, `.ltree_descendant_of()`, `.ltree_matches()`
+````
 
-Standard: .eq(), .gt(), .like(), .ilike(), .is_in(), .between(), .is_null(), .regex()
+---
 
-JSONB: .jsonb_contains(), .jsonb_has_key(), .jsonb_concat() (use for updates to append)
+## License
 
-
-
-LTREE: .ltree_ancestor_of(), .ltree_descendant_of(), .ltree_matches()
+MIT
