@@ -322,4 +322,6 @@ Standard: .eq(), .gt(), .like(), .ilike(), .is_in(), .between(), .is_null(), .re
 
 JSONB: .jsonb_contains(), .jsonb_has_key(), .jsonb_concat() (use for updates to append)
 
+
+
 LTREE: .ltree_ancestor_of(), .ltree_descendant_of(), .ltree_matches()
