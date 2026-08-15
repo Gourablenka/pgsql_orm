@@ -1,13 +1,12 @@
 use super::column::ColumnTrait;
 use super::error::QueryBuildError;
 use crate::{Column, PgTable};
-use sqlx::postgres::PgArguments;
 use sqlx::Arguments;
+use sqlx::postgres::PgArguments;
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 
-pub(crate) type BindFn =
-    Box<dyn FnOnce(&mut PgArguments) -> Result<usize, QueryBuildError> + Send>;
+pub(crate) type BindFn = Box<dyn FnOnce(&mut PgArguments) -> Result<usize, QueryBuildError> + Send>;
 
 pub(crate) enum ExprKind {
     Cmp { op: &'static str, bind: BindFn },
@@ -51,16 +50,31 @@ impl<T: PgTable> SimpleExpr<T> {
                 let idx = bind(args)?;
                 write!(sql, "{} != ALL(${idx}::{cast}[])", self.column).ok();
             }
-            ExprKind::Between { bind_low, bind_high } => {
+            ExprKind::Between {
+                bind_low,
+                bind_high,
+            } => {
                 let idx1 = bind_low(args)?;
                 let idx2 = bind_high(args)?;
-                write!(sql, "{} BETWEEN ${idx1}::{cast} AND ${idx2}::{cast}", self.column).ok();
+                write!(
+                    sql,
+                    "{} BETWEEN ${idx1}::{cast} AND ${idx2}::{cast}",
+                    self.column
+                )
+                .ok();
             }
-            ExprKind::NotBetween { bind_low, bind_high } => {
+            ExprKind::NotBetween {
+                bind_low,
+                bind_high,
+            } => {
                 let idx1 = bind_low(args)?;
                 let idx2 = bind_high(args)?;
-                write!(sql, "{} NOT BETWEEN ${idx1}::{cast} AND ${idx2}::{cast}", self.column)
-                    .ok();
+                write!(
+                    sql,
+                    "{} NOT BETWEEN ${idx1}::{cast} AND ${idx2}::{cast}",
+                    self.column
+                )
+                .ok();
             }
         }
         Ok(())
@@ -70,31 +84,26 @@ impl<T: PgTable> SimpleExpr<T> {
 pub struct SetExpr<T: PgTable> {
     pub(crate) column: &'static str,
     pub(crate) bind: Option<BindFn>,
+    pub(crate) op: Option<&'static str>, // NEW: supports operators like ||, -, #-
     pub(crate) _table: PhantomData<T>,
 }
 
 impl<T: PgTable> SetExpr<T> {
-    pub fn new(column: &'static str, bind: Option<BindFn>) -> Self {
-        Self { column, bind, _table: PhantomData }
-    }
-
-    pub fn cast(self, arg: &mut PgArguments) -> Result<(&'static str, String), QueryBuildError> {
+    pub fn cast(self, arg: &mut PgArguments) -> Result<(&str, String), QueryBuildError> {
         let cast = T::cast_for(self.column)?;
         let ph = match self.bind {
-            Some(x) => format!("${}::{cast}", x(arg)?),
+            Some(bind_fn) => {
+                let idx = bind_fn(arg)?;
+                match self.op {
+                    // e.g. "dynamic_dimensions || $1::jsonb"
+                    Some(op) => format!("{} {} ${}::{cast}", self.column, op, idx),
+                    // e.g. "$1::jsonb" (standard assignment)
+                    None => format!("${}::{cast}", idx),
+                }
+            }
             None => "NULL".to_string(),
         };
         Ok((self.column, ph))
-    }
-
-    pub fn from_option<C>(val: Option<C::RustType>, col: C) -> Self
-    where
-        C: ColumnTrait<Table = T>,
-    {
-        match val {
-            Some(v) => col.value(v),
-            None => col.null_val(),
-        }
     }
 }
 

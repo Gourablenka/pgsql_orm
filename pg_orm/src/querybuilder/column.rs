@@ -1,4 +1,4 @@
-use super::expr::{cmp, ExprKind, SetExpr, SimpleExpr};
+use super::expr::{ExprKind, SetExpr, SimpleExpr, cmp};
 use super::join::JoinOn;
 use crate::Column;
 use sqlx::{Arguments, Postgres};
@@ -135,25 +135,179 @@ pub trait ColumnTrait: Column + Copy {
     // Null Checks
     // ==========================================
     fn is_null(self) -> SimpleExpr<Self::Table> {
-        SimpleExpr { column: Self::NAME, kind: ExprKind::IsNull, _table: PhantomData }
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::IsNull,
+            _table: PhantomData,
+        }
     }
 
     fn is_not_null(self) -> SimpleExpr<Self::Table> {
-        SimpleExpr { column: Self::NAME, kind: ExprKind::IsNotNull, _table: PhantomData }
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::IsNotNull,
+            _table: PhantomData,
+        }
+    }
+
+    // ==========================================
+    // JSONB Filtering (Where Clauses)
+    // ==========================================
+    /// Does the left JSON value contain the right JSON path/value?
+    fn jsonb_contains(self, value: Self::RustType) -> SimpleExpr<Self::Table> {
+        cmp::<Self>("@>", value)
+    }
+
+    /// Is the left JSON value contained within the right JSON value?
+    fn jsonb_is_contained(self, value: Self::RustType) -> SimpleExpr<Self::Table> {
+        cmp::<Self>("<@", value)
+    }
+
+    /// Does the JSON string exist as a top-level key?
+    fn jsonb_has_key(self, key: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "?",
+                bind: Box::new(move |args| {
+                    args.add(key)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
+    }
+
+    /// Do ANY of these strings exist as top-level keys?
+    fn jsonb_has_any_keys(self, keys: Vec<String>) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "?|",
+                bind: Box::new(move |args| {
+                    args.add(keys)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
+    }
+
+    /// Do ALL of these strings exist as top-level keys?
+    fn jsonb_has_all_keys(self, keys: Vec<String>) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "?&",
+                bind: Box::new(move |args| {
+                    args.add(keys)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
+    }
+
+    // ==========================================
+    // JSONB Mutations (Update Clauses)
+    // ==========================================
+    /// Adds or updates a JSONB object into the existing column.
+    /// Generates: `column = column || $1`
+    fn jsonb_concat(self, value: Self::RustType) -> SetExpr<Self::Table> {
+        SetExpr {
+            column: Self::NAME,
+            bind: Some(Box::new(move |args| {
+                args.add(value)?;
+                Ok(args.len())
+            })),
+            op: Some("||"),
+            _table: PhantomData,
+        }
+    }
+
+    /// Deletes a key from the JSONB object.
+    /// Generates: `column = column - $1`
+    fn jsonb_delete_key(self, key: String) -> SetExpr<Self::Table> {
+        SetExpr {
+            column: Self::NAME,
+            bind: Some(Box::new(move |args| {
+                args.add(key)?;
+                Ok(args.len())
+            })),
+            op: Some("-"),
+            _table: PhantomData,
+        }
+    }
+
+    /// Deletes a path (nested keys/array indices) from the JSONB object.
+    /// Generates: `column = column #- $1`
+    fn jsonb_delete_path(self, path: Vec<String>) -> SetExpr<Self::Table> {
+        SetExpr {
+            column: Self::NAME,
+            bind: Some(Box::new(move |args| {
+                args.add(path)?;
+                Ok(args.len())
+            })),
+            op: Some("#-"),
+            _table: PhantomData,
+        }
+    }
+
+    // ==========================================
+    // LTREE Filtering (Where Clauses)
+    // ==========================================
+    /// Is the column an ancestor of the provided path? (e.g. 'Top.Science' is ancestor of 'Top.Science.Astronomy')
+    fn ltree_ancestor_of(self, path: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "@>",
+                bind: Box::new(move |args| {
+                    args.add(path)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
+    }
+
+    /// Is the column a descendant of the provided path?
+    fn ltree_descendant_of(self, path: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "<@",
+                bind: Box::new(move |args| {
+                    args.add(path)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
+    }
+
+    /// Does the column match an lquery? (e.g. 'Top.*.Astronomy')
+    fn ltree_matches(self, lquery: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "~",
+                bind: Box::new(move |args| {
+                    args.add(lquery)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
 
     // ==========================================
     // Joins & Assignments
     // ==========================================
-    /// Compares this column to another column — used for JOIN ON clauses.
     fn eq_col<Other: Column>(self, _other: Other) -> JoinOn<Self::Table, Other::Table> {
         JoinOn::new(Self::NAME, Other::NAME)
     }
 
-    /// Assigns a value to this column for INSERT/UPDATE. For a nullable
-    /// column (RustType = Option<Inner>), `.value(None)` sets NULL and
-    /// `.value(Some(v))` sets a value — simply not calling `.value()`/
-    /// `.set()` for a column at all leaves it untouched.
     fn value(self, v: Self::RustType) -> SetExpr<Self::Table> {
         SetExpr {
             column: Self::NAME,
@@ -161,12 +315,18 @@ pub trait ColumnTrait: Column + Copy {
                 args.add(v)?;
                 Ok(args.len())
             })),
+            op: None, // Standard assignment
             _table: PhantomData,
         }
     }
 
     fn null_val(self) -> SetExpr<Self::Table> {
-        SetExpr { column: Self::NAME, bind: None, _table: PhantomData }
+        SetExpr {
+            column: Self::NAME,
+            bind: None,
+            op: None,
+            _table: PhantomData,
+        }
     }
 }
 

@@ -1,8 +1,7 @@
-mod pg_mod;
-mod pg_type;
+//mod pg_mod;
+//mod pg_type;
 
-
-pub mod pg_table;
+//pub mod pg_table;
 /*
 use pg_orm::Buildable;
 use pg_orm::ColumnTrait;
@@ -40,4 +39,4 @@ fn main(){
      println!("\n\n\n\n Returning cols: {}", Userl::returning_sql());
 }
 */
-fn main(){}
+fn main() {}

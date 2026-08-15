@@ -31,6 +31,7 @@ struct ParsedField {
     not_null: bool,
     fk: Option<String>,
     index: bool,
+    index_type: Option<String>,
     index_group: Option<String>,
     check: Option<String>,
     immutable: bool,
@@ -51,6 +52,7 @@ impl ParsedField {
             not_null: true,
             fk: None,
             index: false,
+            index_type: None,
             index_group: None,
             check: None,
             immutable: false,
@@ -110,7 +112,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
 
     for field in fields {
         let ident = field.ident.clone().unwrap();
-        
+
         // Auto-qualify the type before generating traits
         let qualified_ty = qualify_type(&field.ty);
         let mut pf = ParsedField::new(ident, qualified_ty.clone());
@@ -128,7 +130,8 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
                 }
             }
         }
-for attr in &field.attrs {
+
+        for attr in &field.attrs {
             if attr.path().is_ident("pgsql") {
                 let _ = attr.parse_nested_meta(|meta| {
                     if meta.path.is_ident("type") {
@@ -145,6 +148,9 @@ for attr in &field.attrs {
                         pf.unique = true;
                     } else if meta.path.is_ident("index") {
                         pf.index = true;
+                    } else if meta.path.is_ident("index_type") {
+                        let val: syn::LitStr = meta.value()?.parse()?;
+                        pf.index_type = Some(val.value());
                     } else if meta.path.is_ident("immutable") {
                         pf.immutable = true;
                     } else if meta.path.is_ident("fk") {
@@ -156,7 +162,7 @@ for attr in &field.attrs {
                     } else if meta.path.is_ident("index_group") {
                         let val: syn::LitStr = meta.value()?.parse()?;
                         pf.index_group = Some(val.value());
-                        
+
                     // ==========================================
                     // MISSING PIECES ADDED HERE
                     // ==========================================
@@ -165,13 +171,13 @@ for attr in &field.attrs {
                         let val: syn::LitBool = meta.value()?.parse()?;
                         pf.not_null = val.value;
                     } else if meta.path.is_ident("default") {
-                        // It's just a flag, no value to consume. 
+                        // It's just a flag, no value to consume.
                         // (You can track this in ParsedField if you want to implement SQL defaults later)
                     } else {
-                        // CATCH-ALL: If we don't recognize the attribute, safely consume its value 
+                        // CATCH-ALL: If we don't recognize the attribute, safely consume its value
                         // if it has one (e.g. `unknown = "foo"`) so we don't crash the rest of the line!
                         if meta.input.peek(syn::Token![=]) {
-                            let _ignored_val = meta.value()?; 
+                            let _ignored_val = meta.value()?;
                         }
                     }
                     Ok(())
@@ -185,7 +191,7 @@ for attr in &field.attrs {
 
     // --- STRUCT CLEANING & AUTO-INJECTION ---
     let mut clean_input = input.clone();
-    
+
     // Strip our custom macro attributes so the compiler doesn't panic
     clean_input.attrs = clean_input
         .attrs
@@ -214,7 +220,7 @@ for attr in &field.attrs {
             }
         }
     }
-    
+
     let clean_struct = quote! { #clean_input };
 
     // --- GENERATE TRAITS (COMPILER CODE) ---
@@ -250,17 +256,18 @@ for attr in &field.attrs {
         quote! { pg_orm::create_migration::create_table::partition_kind::NoColPart }
     };
 
-    let build_part_override =
-        if let (Some(kind), Some(_)) = (&table_meta.partition_kind, &table_meta.partition_col) {
-            let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
-            quote! {
-                type Partition = pg_orm::create_migration::create_table::partition_kind::#kind_ident<#part_col_ty>;
-            }
-        } else {
-            quote! {
-                type Partition = pg_orm::create_migration::create_table::partition_kind::NoColPart;
-            }
-        };
+    let build_part_override = if let (Some(kind), Some(_)) =
+        (&table_meta.partition_kind, &table_meta.partition_col)
+    {
+        let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
+        quote! {
+            type Partition = pg_orm::create_migration::create_table::partition_kind::#kind_ident<#part_col_ty>;
+        }
+    } else {
+        quote! {
+            type Partition = pg_orm::create_migration::create_table::partition_kind::NoColPart;
+        }
+    };
 
     let fk_list = parsed_fields.iter().filter_map(|f| {
         if let Some(fk) = &f.fk {
@@ -270,8 +277,12 @@ for attr in &field.attrs {
                 let ref_tab = parts[0].to_string();
                 let ref_col = parts[1].to_string();
                 Some(quote! { (#col, #ref_tab, #ref_col) })
-            } else { None }
-        } else { None }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     });
 
     let main_ddl_stream = generate_ddl_stream(&table_meta, &parsed_fields);
@@ -291,7 +302,7 @@ for attr in &field.attrs {
         } else if let Some(mapped) = get_default_sql_type(&type_name_str) {
             quote! { #mapped.to_string() }
         } else {
-             quote! { <#type_node as sqlx::Type<sqlx::Postgres>>::type_info().to_string() }
+            quote! { <#type_node as sqlx::Type<sqlx::Postgres>>::type_info().to_string() }
         };
 
         quote! {
@@ -326,7 +337,7 @@ for attr in &field.attrs {
         &format!("Update{}", struct_name),
         proc_macro2::Span::call_site(),
     );
-    
+
     let pg_table_impl = quote! {
         impl pg_orm::PgTable for #struct_name {
             type Create = #crate_struct;
@@ -372,7 +383,7 @@ for attr in &field.attrs {
                 }
             }
         });
-        
+
     let insert_mapping = parsed_fields
         .iter()
         .filter(|f| !f.ai && !f.immutable)
@@ -382,7 +393,7 @@ for attr in &field.attrs {
                 cols.push(self.#ident.clone().into_set_expr(column::#ident));
             }
         });
-        
+
     let pg_row_update = quote! {
         #[derive(Default)]
         #struct_vis struct #insert_name {
@@ -440,7 +451,11 @@ for attr in &field.attrs {
     let syntax_tree: syn::File =
         syn::parse2(file_code.clone()).expect("Generated PgTable code must be valid Rust syntax");
     let formatted_code = prettyplease::unparse(&syntax_tree);
-     crate::write_readable_boilerplate(crate::FileType::PgTable,&format!("{}", snake_name), &formatted_code);;
+    crate::write_readable_boilerplate(
+        crate::FileType::PgTable,
+        &format!("{}", snake_name),
+        &formatted_code,
+    );
 
     final_code
 }
@@ -449,9 +464,9 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
     let mut ddl_parts = Vec::new();
     let mut format_args = Vec::new();
 
-    let mut index_groups: std::collections::HashMap<String, Vec<String>> =
+    let mut index_groups: std::collections::HashMap<String, (Option<String>, Vec<String>)> =
         std::collections::HashMap::new();
-    let mut single_indexes = Vec::new();
+    let mut single_indexes: Vec<(String, Option<String>)> = Vec::new();
     let mut pks = Vec::new();
 
     for f in fields {
@@ -495,19 +510,26 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
         if let Some(check_expr) = &f.check {
             base.push_str(&format!(" CHECK ({})", check_expr));
         }
+
         if f.index {
-            single_indexes.push(col_name_str.clone());
+            single_indexes.push((col_name_str.clone(), f.index_type.clone()));
         }
         if let Some(group) = &f.index_group {
-            index_groups
+            let entry = index_groups
                 .entry(group.clone())
-                .or_default()
-                .push(col_name_str.clone());
+                .or_insert_with(|| (None, Vec::new()));
+
+            entry.1.push(col_name_str.clone());
+
+            // If an index type is specified on any column in the group, apply it to the whole group
+            if entry.0.is_none() && f.index_type.is_some() {
+                entry.0 = f.index_type.clone();
+            }
         }
 
         ddl_parts.push(base);
     }
-    
+
     if !pks.is_empty() {
         ddl_parts.push(format!("PRIMARY KEY ({})", pks.join(",")));
     }
@@ -520,28 +542,40 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
         table_name,
         ddl_parts.join(",\n    ")
     );
-    
+
     // Append PARTITION BY clause if partition data is present
     if let (Some(kind), Some(col)) = (&table.partition_kind, &table.partition_col) {
-        let sql_kind = kind.to_uppercase(); 
+        let sql_kind = kind.to_uppercase();
         final_ddl_string.push_str(&format!("\nPARTITION BY {} ({})", sql_kind, col));
     }
     final_ddl_string.push_str(";");
 
-    for col in single_indexes {
+    for (col, idx_type) in single_indexes {
         let idx_name = format!("{}_{}_sidx", tn, col);
+        let using_clause = if let Some(t) = idx_type {
+            format!(" USING {}", t.to_uppercase())
+        } else {
+            "".to_string()
+        };
+
         final_ddl_string.push_str(&format!(
-            "\nCREATE INDEX {} ON {} ({});",
-            idx_name, table_name, col
+            "\nCREATE INDEX {} ON {}{} ({});",
+            idx_name, table_name, using_clause, col
         ));
     }
 
-    for (group_name, cols) in index_groups {
+    for (group_name, (idx_type, cols)) in index_groups {
         let idx_name = format!("{}_{}_gidx", tn, group_name);
         let joined_cols = cols.join(", ");
+        let using_clause = if let Some(t) = idx_type {
+            format!(" USING {}", t.to_uppercase())
+        } else {
+            "".to_string()
+        };
+
         final_ddl_string.push_str(&format!(
-            "\nCREATE INDEX {} ON {} ({});",
-            idx_name, table_name, joined_cols
+            "\nCREATE INDEX {} ON {}{} ({});",
+            idx_name, table_name, using_clause, joined_cols
         ));
     }
 
@@ -563,16 +597,16 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
 
 fn qualify_type(ty: &Type) -> Type {
     let mut new_ty = ty.clone();
-    
+
     if let Type::Path(ref mut tp) = new_ty {
-        // 1. If path has multiple segments (e.g., `chrono::DateTime`), 
+        // 1. If path has multiple segments (e.g., `chrono::DateTime`),
         // it is ALREADY explicitly qualified by the user. Do not prefix it!
         if tp.path.segments.len() > 1 {
             // We still recurse into generic arguments just in case (e.g. sqlx::types::Json<EntryStatus>)
             if let Some(segment) = tp.path.segments.last_mut() {
                 if let syn::PathArguments::AngleBracketed(ref mut args) = segment.arguments {
                     for arg in args.args.iter_mut() {
-                        if let syn::GenericArgument::Type( inner_ty) = arg {
+                        if let syn::GenericArgument::Type(inner_ty) = arg {
                             *inner_ty = qualify_type(inner_ty);
                         }
                     }
@@ -584,26 +618,37 @@ fn qualify_type(ty: &Type) -> Type {
         // 2. Path has exactly 1 segment
         if let Some(segment) = tp.path.segments.last_mut() {
             let ident_str = segment.ident.to_string();
-            
+
             // Recurse into generic wrappers like Option<T>, Json<T>, Vec<T>
             if let syn::PathArguments::AngleBracketed(ref mut args) = segment.arguments {
                 for arg in args.args.iter_mut() {
-                    if let syn::GenericArgument::Type( inner_ty) = arg {
+                    if let syn::GenericArgument::Type(inner_ty) = arg {
                         *inner_ty = qualify_type(inner_ty);
                     }
                 }
-                
+
                 // If it is a known generic wrapper, return after qualifying its internals.
                 if matches!(ident_str.as_str(), "Option" | "Json" | "Vec" | "HashMap") {
                     return new_ty;
                 }
             }
-            
+
             // 3. Prevent auto-qualifying standard bare types.
             let is_standard_bare_type = matches!(
                 ident_str.as_str(),
-                "String" | "str" | "bool" | "Value" | "DateTime" | "NaiveDateTime" | 
-                "NaiveDate" | "NaiveTime" | "Duration" | "Decimal" | "Uuid" | "IpAddr" | "IpNet"
+                "String"
+                    | "str"
+                    | "bool"
+                    | "Value"
+                    | "DateTime"
+                    | "NaiveDateTime"
+                    | "NaiveDate"
+                    | "NaiveTime"
+                    | "Duration"
+                    | "Decimal"
+                    | "Uuid"
+                    | "IpAddr"
+                    | "IpNet"
             );
 
             // If it's not a standard type AND not matched by your SQL default types...
@@ -616,10 +661,9 @@ fn qualify_type(ty: &Type) -> Type {
             }
         }
     }
-    
+
     new_ty
 }
-
 
 fn get_default_sql_type(inner: &str) -> Option<&'static str> {
     match inner {

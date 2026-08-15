@@ -26,6 +26,9 @@ pub trait ReturningClause: Sized {
 
 /// Row-affecting execution, no result set. Blanket over every `Buildable` —
 /// Select/Insert/Update/Delete all get `.exec()` for free.
+///
+/// #[allow(async_fn_in_trait)]
+#[async_trait::async_trait]
 pub trait Execute: Buildable {
     async fn exec<'a, E>(self, executor: E, migration: &Migration) -> Result<u64, QueryBuildError>
     where
@@ -43,8 +46,8 @@ impl<T: Buildable> Execute for T {}
 /// Fetch a result set from a statement that already produces rows on its own.
 /// Implemented directly for `Select` only (see select.rs) — kept off the
 /// `Buildable` blanket so it can't collide with `FetchReturning` below.
-/// 
-/// 
+///
+///
 #[allow(async_fn_in_trait)]
 #[async_trait::async_trait]
 pub trait Fetch: Buildable {
@@ -99,7 +102,7 @@ pub trait Fetch: Buildable {
 /// right before the SQL is built, whenever `.returning(...)` wasn't already
 /// called explicitly. Blanket over every `Buildable + ReturningClause`, i.e.
 /// Insert/Update/Delete.
-/// 
+///
 #[allow(async_fn_in_trait)]
 #[async_trait::async_trait]
 pub trait FetchReturning: Buildable + ReturningClause {
@@ -112,7 +115,9 @@ pub trait FetchReturning: Buildable + ReturningClause {
         E: Executor<'a, Database = Postgres>,
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin + FromRRow,
     {
-        let (sql, args) = self.ensure_returning(&O::returning_sql()).build_sql(migration)?;
+        let (sql, args) = self
+            .ensure_returning(&O::returning_sql())
+            .build_sql(migration)?;
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_all(executor)
             .await?)
@@ -127,7 +132,9 @@ pub trait FetchReturning: Buildable + ReturningClause {
         E: Executor<'a, Database = Postgres>,
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin + FromRRow,
     {
-        let (sql, args) = self.ensure_returning(&O::returning_sql()).build_sql(migration)?;
+        let (sql, args) = self
+            .ensure_returning(&O::returning_sql())
+            .build_sql(migration)?;
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_one(executor)
             .await?)
@@ -142,7 +149,9 @@ pub trait FetchReturning: Buildable + ReturningClause {
         E: Executor<'a, Database = Postgres>,
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin + FromRRow,
     {
-        let (sql, args) = self.ensure_returning(&O::returning_sql()).build_sql(migration)?;
+        let (sql, args) = self
+            .ensure_returning(&O::returning_sql())
+            .build_sql(migration)?;
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_optional(executor)
             .await?)
