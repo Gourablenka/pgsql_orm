@@ -9,7 +9,7 @@ Built on top of [`sqlx`](https://github.com/launchbadge/sqlx) — compile-time q
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org)
 [![PostgreSQL](https://img.shields.io/badge/postgres-13%2B-336791.svg)](https://www.postgresql.org)
 [![sqlx](https://img.shields.io/badge/built%20on-sqlx-blue.svg)](https://github.com/launchbadge/sqlx)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](#license)
+[![License](https://img.shields.io/badge/license-Proprietary-red.svg)](#license)
 
 </div>
 
@@ -367,4 +367,4 @@ Delete:
 
 ## License
 
-MIT
+Proprietary. All rights reserved — no license is granted for use, copying, modification, or distribution without prior written permission.
