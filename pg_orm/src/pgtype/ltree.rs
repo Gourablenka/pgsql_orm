@@ -4,11 +4,11 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct Ltree<T> {
+pub struct LTree<T> {
     pub tree: Vec<T>,
 }
 
-impl<T> Ltree<T> {
+impl<T> LTree<T> {
     pub fn new(tree: Vec<T>) -> Self {
         Self { tree }
     }
@@ -17,7 +17,7 @@ impl<T> Ltree<T> {
 // ==========================================
 // 1. Display (Required by PgType trait)
 // ==========================================
-impl<T: ToString> Display for Ltree<T> {
+impl<T: ToString> Display for LTree<T> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let joined = self
             .tree
@@ -31,16 +31,16 @@ impl<T: ToString> Display for Ltree<T> {
 // ==========================================
 // 2. SQLx Type Registration
 // ==========================================
-impl<T> Type<Postgres> for Ltree<T> {
+impl<T> Type<Postgres> for LTree<T> {
     fn type_info() -> PgTypeInfo {
-        PgTypeInfo::with_name("ltree")
+        PgTypeInfo::with_name("LTree")
     }
 }
 
 // ==========================================
 // 3. SQLx Encode (Vec<T> -> "a.b.c")
 // ==========================================
-impl<'q, T: ToString> Encode<'q, Postgres> for Ltree<T> {
+impl<'q, T: ToString> Encode<'q, Postgres> for LTree<T> {
     fn encode_by_ref(
         &self,
         buf: &mut PgArgumentBuffer,
@@ -54,7 +54,7 @@ impl<'q, T: ToString> Encode<'q, Postgres> for Ltree<T> {
 // ==========================================
 // 4. SQLx Decode ("a.b.c" -> Vec<T>)
 // ==========================================
-impl<'r, T: FromStr> Decode<'r, Postgres> for Ltree<T>
+impl<'r, T: FromStr> Decode<'r, Postgres> for LTree<T>
 where
     T::Err: std::error::Error + Send + Sync + 'static,
 {
@@ -62,7 +62,7 @@ where
         let s = <&str as Decode<Postgres>>::decode(value)?;
 
         if s.is_empty() {
-            return Ok(Ltree { tree: Vec::new() });
+            return Ok(LTree { tree: Vec::new() });
         }
 
         let tree = s
@@ -70,6 +70,6 @@ where
             .map(|part| part.parse::<T>())
             .collect::<Result<Vec<T>, _>>()?;
 
-        Ok(Ltree { tree })
+        Ok(LTree { tree })
     }
 }

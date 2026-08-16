@@ -438,12 +438,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     };
 
     let file_code = quote! {
-        use pg_orm::setval::IntoSetVal;
         use pg_orm::CreateTableTrait;
-        use pg_orm::PgType;
-        use std::collections::HashMap;
-        use std::fmt::Display;
-
         #final_code
     };
 
