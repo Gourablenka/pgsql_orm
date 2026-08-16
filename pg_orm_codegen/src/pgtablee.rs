@@ -438,6 +438,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     };
 
     let file_code = quote! {
+        use pg_orm::setval::IntoSetVal;
         use pg_orm::CreateTableTrait;
         #final_code
     };

@@ -1,4 +1,4 @@
-use crate::{ ColumnTrait, PgTable, SetExpr};
+use crate::{ColumnTrait, SetExpr};
 
 #[derive(Debug, Clone, Default)]
 pub enum SetVal<T> {
@@ -16,7 +16,6 @@ impl<T> SetVal<T> {
         }
     }
 }
-
 
 pub trait IntoSetVal<T> {
     fn into_set_expr<C>(self, col: C) -> SetExpr<C::Table>

@@ -36,7 +36,7 @@ Built on top of [`sqlx`](https://github.com/launchbadge/sqlx) — compile-time q
 ## Features
 
 - 🔒 **Compile-time query building** — column and type errors caught before you ship
-- 🧬 **Macro-driven schema** — `#[PgTable]` / `#[PgType]` auto-generate DDL, DTOs, and column markers
+- 🧬 **Macro-driven schema** — `#[derive(PgTable)]` / `#[derive(PgType)]` auto-generate DDL, DTOs, and column markers
 - 🏢 **Multi-tenant aware** — dynamic tenant prefixing baked into the query layer
 - 🗂️ **Partition management** — declarative `#[partition = "..."]` support
 - 🧩 **Rich operator set** — standard, JSONB, and LTREE operators out of the box
@@ -46,14 +46,14 @@ Built on top of [`sqlx`](https://github.com/launchbadge/sqlx) — compile-time q
 
 ## 1. Defining Types (Enums)
 
-Use the `#[PgType]` attribute macro for custom PostgreSQL Enums or Composite Types.
+Use the `#[derive(PgType)]` attribute macro for custom PostgreSQL Enums or Composite Types.
 
 > ✨ **Magic:** the macro auto-injects `#[derive(Debug, Clone, Default, serde::Deserialize, sqlx::Type)]` and the `#[sqlx(type_name = "...")]` mapping for you.
 
 ```rust
 use pg_orm_derive::PgType;
 
-#[PgType]
+#[derive(PgType)]
 #[pgtype(name = "status", public = true)] // Configures DDL generation & sqlx mapping
 pub enum Status {
     Active,
@@ -64,16 +64,16 @@ pub enum Status {
 
 ## 2. Defining Tables
 
-Use the `#[PgTable]` attribute macro to define tables.
+Use the `#[derive(PgTable)]` attribute macro to define tables.
 
 > ✨ **Magic:** the macro auto-injects `#[derive(Debug, Clone, sqlx::FromRow)]` and auto-qualifies custom types.
 
 ```rust
 use pg_orm_derive::PgTable;
 
-#[PgTable]
+#[derive(PgTable)]
 #[pgtn = "users"]              // Base table name
-#[partition = "Hash(id)"]      // Optional partitioning
+#[partition = "hash(id)"]      // Optional partitioning
 pub struct User {
     #[pgsql(pk, ai)] // Primary Key, Auto-Increment
     pub id: i64,
@@ -266,12 +266,12 @@ Context: Custom Rust PostgreSQL ORM Framework
 I am using a custom Rust ORM built on top of sqlx. Please follow these exact rules when generating code for database operations:
 
 1. Table Definitions
-Use the #[PgTable] attribute macro to define tables. Do NOT manually add #[derive(Clone, Debug, sqlx::FromRow)] (the attribute macro auto-injects them).
+Use the #[derive(PgTable)] attribute macro to define tables. Do NOT manually add #[derive(Clone, Debug, sqlx::FromRow)] (the attribute macro auto-injects them).
 Use #[pgtn = "table_name"].
 Use #[pgsql(...)] for constraints: pk, ai, unique, not_null = false, fk = "table.col", index, index_type="gin", check="val > 0".
 
 Example:
-#[PgTable]
+#[derive(PgTable)]
 #[pgtn = "users"]
 pub struct User {
     #[pgsql(pk, ai)] pub id: i64,
@@ -280,11 +280,11 @@ pub struct User {
 }
 
 2. Type Definitions (Enums)
-Use the #[PgType] attribute macro for Enums. Do NOT manually add #[derive(Clone, Debug, Default, sqlx::Type)] or #[sqlx(type_name="...")] (the attribute macro auto-injects them based on your name arg).
+Use the #[derive(PgType)] attribute macro for Enums. Do NOT manually add #[derive(Clone, Debug, Default, sqlx::Type)] or #[sqlx(type_name="...")] (the attribute macro auto-injects them based on your name arg).
 You MUST provide #[pgtype(name = "enum_name", public = true)].
 
 Example:
-#[PgType]
+#[derive(PgType)]
 #[pgtype(name = "status", public = true)]
 pub enum Status { Active, #[default] Dead }
 
@@ -322,11 +322,11 @@ Never use standard sqlx::query! macros for these managed tables. Always use the 
 Macros auto-inject derives (Debug, Clone, sqlx::FromRow/Type, etc.). Do not add manually.
 
 **1. Types:**
-`#[PgType] #[pgtype(name="status", public=true)] pub enum Status { Active, #[default] Dead }`
+`#[derive(PgType)] #[pgtype(name="status", public=true)] pub enum Status { Active, #[default] Dead }`
 
 **2. Tables:**
 ```rust
-#[PgTable]
+#[derive(PgTable)]
 #[pgtn = "users"]
 pub struct User {
     #[pgsql(pk, ai)] pub id: i64,
