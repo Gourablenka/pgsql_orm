@@ -33,7 +33,7 @@ impl<T: ToString> Display for LTree<T> {
 // ==========================================
 impl<T> Type<Postgres> for LTree<T> {
     fn type_info() -> PgTypeInfo {
-        PgTypeInfo::with_name("LTree")
+        PgTypeInfo::with_name("ltree")
     }
 }
 
