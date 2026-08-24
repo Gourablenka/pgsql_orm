@@ -453,7 +453,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         &formatted_code,
     );
 
-    final_code
+    file_code
 }
 
 fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStream {
