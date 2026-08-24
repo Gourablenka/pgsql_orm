@@ -12,9 +12,6 @@ enum FileType {
     PgTable,
 }
 
-
-
-
 // =====================================================================
 // ==================== PgType Implementation ==========================
 // =====================================================================
@@ -76,10 +73,10 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
     // =========================================================
     // NEW: Inject Automatic Derives and SQLx Attributes!
     // =========================================================
-    
+
     // 1. Strip the custom `#[pgtype]` attribute from the final output so the compiler doesn't complain
     input.attrs.retain(|attr| !attr.path().is_ident("pgtype"));
-    
+
     // 2. Inject standard derives
     let extra_derives: syn::Attribute = syn::parse_quote! {
         #[derive(Debug, Clone, sqlx::Type, serde::Deserialize,serde::Serialize, Default)]
@@ -127,9 +124,13 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
         syn::parse2(file_code).expect("Generated PgType code must be valid Rust syntax");
     let formatted_code = prettyplease::unparse(&syntax_tree);
 
-    write_readable_boilerplate(FileType::PgType,&format!("{}", snake_name), &formatted_code);
+    write_readable_boilerplate(
+        FileType::PgType,
+        &format!("{}", snake_name),
+        &formatted_code,
+    );
 
-    quote! {}
+    compiler_code
 }
 
 fn generate_enum_ddl(_type_meta: &ParsedPgType, enum_data: &syn::DataEnum) -> TokenStream {
@@ -249,7 +250,7 @@ fn write_readable_boilerplate(filetype: FileType, snake_name: &str, file_content
             let content = fs::read_to_string(entry).unwrap_or_default();
             if !content.contains(entry_line) {
                 let new_content = format!("{}\n{}", entry_line, content);
-                fs::write(entry, new_content).expect("Failed to write lib.rs/main.rs");     
+                fs::write(entry, new_content).expect("Failed to write lib.rs/main.rs");
             }
         }
     }

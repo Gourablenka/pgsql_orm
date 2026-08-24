@@ -1,10 +1,10 @@
-use std::sync::{Arc, LazyLock};
 use dashmap::DashMap;
-use sqlx::{Error, PgPool};
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{Error, PgConnection, PgPool};
+use std::sync::{Arc, LazyLock};
 
 /// Database connection credentials
-#[derive( Debug, Clone)]
+#[derive(Debug, Clone)]
 pub struct ConnCred {
     db_name: String,
     domain: String,
@@ -15,7 +15,13 @@ pub struct ConnCred {
 
 impl ConnCred {
     pub fn new(db_name: String, domain: String, port: u16, user: String, pass: String) -> Self {
-        Self { db_name, domain, port, user, pass }
+        Self {
+            db_name,
+            domain,
+            port,
+            user,
+            pass,
+        }
     }
 
     pub fn get_id(&self) -> String {
@@ -32,6 +38,13 @@ impl ConnCred {
     pub async fn connect(&self, max_connections: u32) -> Result<PgPool, Error> {
         PgPoolOptions::new()
             .max_connections(max_connections)
+            .after_release(|conn: &mut PgConnection, _meta| {
+                Box::pin(async move {
+                    // reset to default; RESET is a keyword-only stmt, no bind needed
+                    sqlx::query("RESET search_path").execute(&mut *conn).await?;
+                    Ok(true) // true = return conn to pool, false = drop it
+                })
+            })
             .connect(&self.build_url())
             .await
     }
@@ -138,59 +151,48 @@ impl PgConnectionManager {
             }
         }
     }
-    pub fn clear(&self){
+    pub fn clear(&self) {
         self.pools.clear();
         self.creds.clear();
     }
 }
 
 /// Global singleton manager
-pub static GLOBAL_PGBD_MANAGER: LazyLock<PgConnectionManager> = LazyLock::new(PgConnectionManager::new);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+pub static GLOBAL_PGBD_MANAGER: LazyLock<PgConnectionManager> =
+    LazyLock::new(PgConnectionManager::new);
 
 //////////////////////////////////////////////////////
 /// TEST
 //////////////////////////////////////////////////////
-/// 
-/// 
-
-
+///
+///
 
 #[tokio::test]
 async fn test_GLOBAL_PGBD_MANAGER() {
     // Add credentials globally
     GLOBAL_PGBD_MANAGER.add_creds(vec![
-        ConnCred::new("ondx_erp".to_string(), "localhost".to_string(), 5432, "ondx_ac".to_string(), "9861".to_string()),
-        ConnCred::new("ondx_test".to_string(), "localhost".to_string(), 5432, "ondx_ac".to_string(), "9861".to_string()),
+        ConnCred::new(
+            "ondx_erp".to_string(),
+            "localhost".to_string(),
+            5432,
+            "ondx_ac".to_string(),
+            "9861".to_string(),
+        ),
+        ConnCred::new(
+            "ondx_test".to_string(),
+            "localhost".to_string(),
+            5432,
+            "ondx_ac".to_string(),
+            "9861".to_string(),
+        ),
     ]);
 
     // Lazy connect
     if let Some(pool) = GLOBAL_PGBD_MANAGER.get_or_connect("ondx_test", 8).await {
-        println!("Connected to ondx_test, healthy: {}", GLOBAL_PGBD_MANAGER.check_pool("ondx_test").await);
+        println!(
+            "Connected to ondx_test, healthy: {}",
+            GLOBAL_PGBD_MANAGER.check_pool("ondx_test").await
+        );
     }
 
     // Drop and reconnect single
@@ -203,15 +205,31 @@ async fn test_GLOBAL_PGBD_MANAGER() {
     assert!(GLOBAL_PGBD_MANAGER.check_pool("ondx_test").await);
     GLOBAL_PGBD_MANAGER.clear();
     multi_task_test().await;
-
 }
-
 
 async fn multi_task_test() {
     GLOBAL_PGBD_MANAGER.add_creds(vec![
-        ConnCred::new("ondx_erp".to_string(), "localhost".to_string(), 5432, "ondx_ac".to_string(), "9861".to_string()),
-        ConnCred::new("ondx_test".to_string(), "localhost".to_string(), 5432, "ondx_ac".to_string(), "9861".to_string()),
-        ConnCred::new("ofbiztenant".to_string(), "localhost".to_string(), 5432, "ondx_ac".to_string(), "9861".to_string()),
+        ConnCred::new(
+            "ondx_erp".to_string(),
+            "localhost".to_string(),
+            5432,
+            "ondx_ac".to_string(),
+            "9861".to_string(),
+        ),
+        ConnCred::new(
+            "ondx_test".to_string(),
+            "localhost".to_string(),
+            5432,
+            "ondx_ac".to_string(),
+            "9861".to_string(),
+        ),
+        ConnCred::new(
+            "ofbiztenant".to_string(),
+            "localhost".to_string(),
+            5432,
+            "ondx_ac".to_string(),
+            "9861".to_string(),
+        ),
     ]);
 
     let t1 = tokio::spawn(async {
@@ -234,7 +252,4 @@ async fn multi_task_test() {
     println!("ondx_erp healthy: {:?}", r1.unwrap());
     println!("ondx_test healthy: {:?}", r2.unwrap());
     println!("ofbiztenant healthy: {:?}", r3.unwrap());
-
-    
 }
-

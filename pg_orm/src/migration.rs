@@ -1,14 +1,9 @@
+use std::sync::Arc;
 
-use std::{ sync::Arc};
-
-use sqlx::{
-    Error, Executor, PgPool
-};
+use sqlx::{Error, Executor, PgPool};
 
 use crate::{
-    create_migration::init::CreateMigration,
-    pgtable::pg_table::{PgTable},
-    pgtype::pg_type::PgType,
+    create_migration::init::CreateMigration, pgtable::pg_table::PgTable, pgtype::pg_type::PgType,
 };
 #[derive(Debug, Clone)]
 pub struct Migration {
