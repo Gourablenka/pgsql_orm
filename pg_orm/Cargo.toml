@@ -3,6 +3,11 @@ name = "pg_orm"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+# When 'gen-files' is activated here, pass it down to 'pg_orm_codegen'
+gen-files = ["pg_orm_derive/gen-files"]
+
 
 [dependencies]
 # Async trait support
@@ -17,5 +22,5 @@ tokio = { version = "1.52.3", features = ["full"] }
 # Optional: Serde if you want to serialize/deserialize enums/structs
  serde = { version = "1.0", features = ["derive"] }
 thiserror = "1"
-pg_orm_derive = { path = "../pg_orm_derive" }
+pg_orm_derive = { path = "../pg_orm_derive", }
 rustc-hash= "2.0"

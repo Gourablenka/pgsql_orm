@@ -11,3 +11,8 @@ pg_orm_codegen = { path = "../pg_orm_codegen" }
 syn = { version = "2.0", features = ["full", "extra-traits"] }
 proc-macro2 = "1.0"
 quote = "1.0"
+
+[features]
+default = []
+# When 'gen-files' is activated here, pass it down to 'pg_orm_codegen'
+gen-files = ["pg_orm_codegen/gen-files"]

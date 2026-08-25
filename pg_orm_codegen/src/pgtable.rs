@@ -9,8 +9,6 @@ use std::fs;
 use std::path::Path;
 use syn::{Data, DeriveInput, Fields, Type};
 
-
-
 #[derive(Default, Debug)]
 struct ParsedTable {
     x_name: String,
@@ -180,7 +178,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
             Some(attr)
         })
         .collect();
-        
+
     // 1. Automatically inject standard database derives onto the struct!
     let extra_derives: syn::Attribute = syn::parse_quote! {
         #[pg_orm::FromRRow]
@@ -195,7 +193,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
             }
         }
     }
-    
+
     // This is the clean, fully-compilable struct
     let clean_struct = quote! { #clean_input };
 
@@ -231,17 +229,18 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
         quote! { pg_orm::create_migration::create_table::partition_kind::NoColPart }
     };
 
-    let build_part_override =
-        if let (Some(kind), Some(_)) = (&table_meta.partition_kind, &table_meta.partition_col) {
-            let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
-            quote! {
-                type Pratition = pg_orm::create_migration::create_table::partition_kind::#kind_ident<#part_col_ty>;
-            }
-        } else {
-            quote! {
-                type Pratition = pg_orm::create_migration::create_table::partition_kind::NoColPart;
-            }
-        };
+    let build_part_override = if let (Some(kind), Some(_)) =
+        (&table_meta.partition_kind, &table_meta.partition_col)
+    {
+        let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
+        quote! {
+            type Pratition = pg_orm::create_migration::create_table::partition_kind::#kind_ident<#part_col_ty>;
+        }
+    } else {
+        quote! {
+            type Pratition = pg_orm::create_migration::create_table::partition_kind::NoColPart;
+        }
+    };
 
     let fk_list = parsed_fields.iter().filter_map(|f| {
         if let Some(fk) = &f.fk {
@@ -311,7 +310,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
         &format!("Update{}", struct_name),
         proc_macro2::Span::call_site(),
     );
-    
+
     let pg_table_impl = quote! {
         impl pg_orm::PgTable for #struct_name {
             type Create = #crate_struct;
@@ -357,7 +356,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
                 }
             }
         });
-        
+
     let insert_mapping = parsed_fields
         .iter()
         .filter(|f| !f.ai && !f.immutable)
@@ -367,7 +366,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
                 cols.push(self.#ident.clone().into_set_expr(column::#ident));
             }
         });
-        
+
     let pg_row_update = quote! {
         #[derive(Default)]
         #struct_vis struct #insert_name {
@@ -408,7 +407,7 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
         #pg_table_impl
         #pg_row_update
     };
-    let outtttt= quote! {};
+    let outtttt = quote! {};
 
     // --- RETURN BOTH STRUCT AND TRAITS TO COMPILER ---
     let final_code = quote! {
@@ -418,10 +417,8 @@ pub fn generate_pg_table(input: DeriveInput) -> TokenStream {
 
     // --- WRITE READABLE FILE ---
     // (Note: Removed 'PgTable' identifier from this function call which was throwing a compilation error)
-    let syntax_tree: syn::File =
-        syn::parse2(final_code.clone()).expect("Generated PgTable code must be valid Rust syntax");
-    let formatted_code = prettyplease::unparse(&syntax_tree);
-    crate::write_readable_boilerplate(crate::FileType::PgTable,&snake_name, &formatted_code);
+
+    crate::write_readable_boilerplate(crate::FileType::PgTable, &snake_name, final_code.clone());
 
     // ONLY return the combined Struct + Traits back to rustc
     outtttt

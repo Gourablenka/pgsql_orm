@@ -120,14 +120,10 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
         #compiler_code
     };
 
-    let syntax_tree: syn::File =
-        syn::parse2(file_code).expect("Generated PgType code must be valid Rust syntax");
-    let formatted_code = prettyplease::unparse(&syntax_tree);
-
     write_readable_boilerplate(
         FileType::PgType,
         &format!("{}", snake_name),
-        &formatted_code,
+        file_code.clone(),
     );
 
     compiler_code
@@ -204,8 +200,18 @@ fn generate_composite_ddl(_type_meta: &ParsedPgType, fields: &syn::FieldsNamed) 
 // ==================== Shared Helpers =================================
 // =====================================================================
 
-fn write_readable_boilerplate(filetype: FileType, snake_name: &str, file_content: &str) {
+fn write_readable_boilerplate(
+    filetype: FileType,
+    snake_name: &str,
+    file_code: proc_macro2::TokenStream,
+) {
+    if !cfg!(feature = "gen-files") {
+        return ();
+    }
     use std::{env, fs, path::Path};
+    let syntax_tree: syn::File =
+        syn::parse2(file_code).expect("Generated code must be valid Rust syntax");
+    let file_content = prettyplease::unparse(&syntax_tree);
 
     let folder = match filetype {
         FileType::PgTable => "tables",
@@ -242,6 +248,7 @@ fn write_readable_boilerplate(filetype: FileType, snake_name: &str, file_content
     }
 
     // --- ensure lib.rs/main.rs has mod pg_mod; ---
+    /*
     let lib_rs = src_dir.join("lib.rs");
     let main_rs = src_dir.join("main.rs");
     let entry_line = "mod pg_mod;";
@@ -250,11 +257,11 @@ fn write_readable_boilerplate(filetype: FileType, snake_name: &str, file_content
             let content = fs::read_to_string(entry).unwrap_or_default();
             if !content.contains(entry_line) {
                 let new_content = format!("{}\n{}", entry_line, content);
-                fs::write(entry, new_content).expect("Failed to write lib.rs/main.rs");
+                //fs::write(entry, new_content).expect("Failed to write lib.rs/main.rs");
             }
         }
     }
-
+    */
     // --- generate readable file in tables/types ---
     let out_dir = pgmod_dir.join(folder);
     fs::create_dir_all(&out_dir).expect("Failed to create pg_mod subdir");

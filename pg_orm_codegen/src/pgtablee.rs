@@ -15,6 +15,7 @@ struct ParsedTable {
     name: String,
     partition_kind: Option<String>,
     partition_col: Option<String>,
+    rawsql: Vec<String>, // <--- NEW: Store raw SQL statements
 }
 
 #[derive(Debug)]
@@ -93,6 +94,17 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
                     }
                 }
             }
+        } else if attr.path().is_ident("rawsql") {
+            // NEW: Capture the rawsql strings
+            if let syn::Meta::NameValue(nv) = &attr.meta {
+                if let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) = &nv.value
+                {
+                    table_meta.rawsql.push(s.value());
+                }
+            }
         }
     }
 
@@ -114,7 +126,8 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         let ident = field.ident.clone().unwrap();
 
         // Auto-qualify the type before generating traits
-        let qualified_ty = qualify_type(&field.ty);
+        //let qualified_ty = qualify_type(&field.ty);
+        let qualified_ty = &field.ty;
         let mut pf = ParsedField::new(ident, qualified_ty.clone());
 
         if let Type::Path(tp) = &qualified_ty {
@@ -198,7 +211,8 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         .into_iter()
         .filter_map(|attr| {
             let path = attr.path();
-            if path.is_ident("pgtn") || path.is_ident("partition") {
+            // ADDED `|| path.is_ident("rawsql")` HERE:
+            if path.is_ident("pgtn") || path.is_ident("partition") || path.is_ident("rawsql") {
                 return None;
             }
             Some(attr)
@@ -216,7 +230,8 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         if let syn::Fields::Named(ref mut fields) = s.fields {
             for field in fields.named.iter_mut() {
                 field.attrs.retain(|a| !a.path().is_ident("pgsql"));
-                field.ty = qualify_type(&field.ty);
+                //field.ty = qualify_type(&field.ty);
+                //
             }
         }
     }
@@ -244,7 +259,9 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
 
     let module_name = syn::Ident::new("column", proc_macro2::Span::call_site());
     let columns_module = quote! {
+
         pub mod #module_name {
+            use super::*;
             #(#col_structs)*
         }
     };
@@ -444,13 +461,10 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     };
 
     // --- WRITE READABLE FILE ---
-    let syntax_tree: syn::File =
-        syn::parse2(file_code.clone()).expect("Generated PgTable code must be valid Rust syntax");
-    let formatted_code = prettyplease::unparse(&syntax_tree);
     crate::write_readable_boilerplate(
         crate::FileType::PgTable,
         &format!("{}", snake_name),
-        &formatted_code,
+        file_code.clone(),
     );
 
     file_code
@@ -574,11 +588,29 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
             idx_name, table_name, using_clause, joined_cols
         ));
     }
+    let rawsql_appends = table.rawsql.iter().map(|sql| {
+        // Replace {table_name} with `#tableprefix_yourtable` so the migration runner handles it
+        let processed_sql = sql.replace("{table_name}", table_name);
+
+        // Safety: ensure it ends with a semicolon
+        let processed_sql = if !processed_sql.trim().ends_with(';') {
+            format!("{};", processed_sql)
+        } else {
+            processed_sql
+        };
+
+        quote! {
+            s.push_str("\n");
+            s.push_str(#processed_sql);
+        }
+    });
 
     quote! {
         static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         DDL.get_or_init(|| {
-            format!(#final_ddl_string, #(#format_args),*)
+            let mut s = format!(#final_ddl_string, #(#format_args),*);
+                        #(#rawsql_appends)*
+                        s
         }).as_str()
     }
 }
