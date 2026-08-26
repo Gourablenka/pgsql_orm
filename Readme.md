@@ -1,8 +1,3 @@
-Here is the fully updated, GitHub-ready README.md. It now highlights the associated constants query syntax (e.g., Account::is_active), multiple tables per file, and the updated LLM Context Prompts.
-
-Copy the entire code block below and paste it directly into your README.md file:
-
-Markdown
 <h1 align="center">🚀 pg_orm</h1>
 
 <p align="center">
