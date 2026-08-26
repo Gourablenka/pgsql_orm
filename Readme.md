@@ -249,16 +249,10 @@ sqlx::query(&sql_script).execute(&pool).await?;
 
 ## 10. 🐞 Debugging (File Generation)
 
-By default, macros compile purely in-memory for maximum compilation speed. To generate human-readable boilerplate files (for IDE reference or debugging), set the `PG_ORM_GEN` environment variable when building:
+By default, macros compile purely in-memory for maximum compilation speed. To generate human-readable boilerplate files (for IDE reference or debugging), enable the `gen-files` feature when building:
 
 ```bash
-# Linux / macOS
-PG_ORM_GEN=1 cargo build
-```
-
-```powershell
-# Windows (PowerShell)
-$env:PG_ORM_GEN=1; cargo build; Remove-Item Env:\PG_ORM_GEN
+cargo build --features pg-orm/gen-files
 ```
 
 This writes the generated code into `src/pg_mod/tables/` and `src/pg_mod/types/`.
