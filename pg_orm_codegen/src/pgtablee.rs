@@ -36,6 +36,7 @@ struct ParsedField {
     index_group: Option<String>,
     check: Option<String>,
     immutable: bool,
+    default: Option<String>,
 }
 
 impl ParsedField {
@@ -57,6 +58,7 @@ impl ParsedField {
             index_group: None,
             check: None,
             immutable: false,
+            default: None,
         }
     }
 }
@@ -125,8 +127,6 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     for field in fields {
         let ident = field.ident.clone().unwrap();
 
-        // Auto-qualify the type before generating traits
-        //let qualified_ty = qualify_type(&field.ty);
         let qualified_ty = &field.ty;
         let mut pf = ParsedField::new(ident, qualified_ty.clone());
 
@@ -175,20 +175,14 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
                     } else if meta.path.is_ident("index_group") {
                         let val: syn::LitStr = meta.value()?.parse()?;
                         pf.index_group = Some(val.value());
-
-                    // ==========================================
-                    // MISSING PIECES ADDED HERE
-                    // ==========================================
                     } else if meta.path.is_ident("not_null") {
-                        // We MUST consume the `= false` value so the parser doesn't abort!
                         let val: syn::LitBool = meta.value()?.parse()?;
                         pf.not_null = val.value;
                     } else if meta.path.is_ident("default") {
-                        // It's just a flag, no value to consume.
-                        // (You can track this in ParsedField if you want to implement SQL defaults later)
+                        let val: syn::LitStr = meta.value()?.parse()?;
+                        pf.default = Some(val.value());
                     } else {
-                        // CATCH-ALL: If we don't recognize the attribute, safely consume its value
-                        // if it has one (e.g. `unknown = "foo"`) so we don't crash the rest of the line!
+                        // CATCH-ALL: Safely consume unknown values
                         if meta.input.peek(syn::Token![=]) {
                             let _ignored_val = meta.value()?;
                         }
@@ -211,7 +205,6 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         .into_iter()
         .filter_map(|attr| {
             let path = attr.path();
-            // ADDED `|| path.is_ident("rawsql")` HERE:
             if path.is_ident("pgtn") || path.is_ident("partition") || path.is_ident("rawsql") {
                 return None;
             }
@@ -225,13 +218,11 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     };
     clean_input.attrs.push(extra_derives);
 
-    // 2. Strip #[pgsql] and apply qualified types to the struct fields
+    // 2. Strip #[pgsql]
     if let syn::Data::Struct(ref mut s) = clean_input.data {
         if let syn::Fields::Named(ref mut fields) = s.fields {
             for field in fields.named.iter_mut() {
                 field.attrs.retain(|a| !a.path().is_ident("pgsql"));
-                //field.ty = qualify_type(&field.ty);
-                //
             }
         }
     }
@@ -257,12 +248,31 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         }
     });
 
-    let module_name = syn::Ident::new("column", proc_macro2::Span::call_site());
+    let module_name = syn::Ident::new(
+        &format!("{}_column", snake_name),
+        proc_macro2::Span::call_site(),
+    );
     let columns_module = quote! {
-
         pub mod #module_name {
             use super::*;
             #(#col_structs)*
+        }
+    };
+
+    // ==========================================
+    // NEW: Enclose columns inside the struct!
+    // ==========================================
+    let struct_assoc_consts = parsed_fields.iter().map(|f| {
+        let col_ident = &f.ident;
+        quote! {
+            #[allow(non_upper_case_globals)]
+            pub const #col_ident: #module_name::#col_ident = #module_name::#col_ident;
+        }
+    });
+
+    let struct_impl_block = quote! {
+        impl #struct_name {
+            #(#struct_assoc_consts)*
         }
     };
 
@@ -291,7 +301,11 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
             let parts: Vec<&str> = fk.split('.').collect();
             if parts.len() == 2 {
                 let col = f.ident.to_string();
-                let ref_tab = parts[0].to_string();
+                let ref_tab = if parts[0] == "self" {
+                    table_meta.x_name.clone()
+                } else {
+                    parts[0].to_string()
+                };
                 let ref_col = parts[1].to_string();
                 Some(quote! { (#col, #ref_tab, #ref_col) })
             } else {
@@ -356,6 +370,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     );
 
     let pg_table_impl = quote! {
+        #struct_impl_block
         impl pg_orm::PgTable for #struct_name {
             type Create = #crate_struct;
             type Insert = #insert_name;
@@ -395,7 +410,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         .map(|f| {
             let ident = &f.ident;
             quote! {
-                if let Some(val) = self.#ident.clone().into_set_expr(column::#ident) {
+                if let Some(val) = self.#ident.clone().into_set_expr(#module_name::#ident) {
                     cols.push(val);
                 }
             }
@@ -407,7 +422,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         .map(|f| {
             let ident = &f.ident;
             quote! {
-                cols.push(self.#ident.clone().into_set_expr(column::#ident));
+                cols.push(self.#ident.clone().into_set_expr(#module_name::#ident));
             }
         });
 
@@ -425,15 +440,18 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
             type Table = #struct_name;
 
             fn get_filled_cols(&self) -> Vec<pg_orm::SetExpr<Self::Table>> {
+                use pg_orm::setval::IntoSetVal;
                 let mut cols = Vec::new();
                 #(#update_mapping)*
                 cols
             }
         }
+
         impl pg_orm::PgRowUpdate for #insert_name {
             type Table = #struct_name;
 
             fn get_filled_cols(&self) -> Vec<pg_orm::SetExpr<Self::Table>> {
+                use pg_orm::setval::IntoSetVal;
                 let mut cols = Vec::new();
                 #(#insert_mapping)*
                 cols
@@ -441,33 +459,22 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         }
     };
 
-    let compiler_code = quote! {
+    let final_code = quote! {
+        #clean_struct
         #columns_module
         #create_table_impl
         #pg_table_impl
         #pg_row_update
     };
 
-    // We MUST output the modified clean_struct along with our traits!
-    let final_code = quote! {
-        #clean_struct
-        #compiler_code
-    };
-
-    let file_code = quote! {
-        use pg_orm::setval::IntoSetVal;
-        use pg_orm::CreateTableTrait;
-        #final_code
-    };
-
     // --- WRITE READABLE FILE ---
     crate::write_readable_boilerplate(
         crate::FileType::PgTable,
         &format!("{}", snake_name),
-        file_code.clone(),
+        final_code.clone(),
     );
 
-    file_code
+    final_code
 }
 
 fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStream {
@@ -494,6 +501,7 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
             quote! { <#type_node as sqlx::Type<sqlx::Postgres>>::type_info().to_string() }
         };
 
+        // This is the ONE intentional `{}` placeholder per column for the SQL type
         base.push_str("{}");
         format_args.push(sql_type_expr);
 
@@ -517,9 +525,17 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
             base.push_str(" NOT NULL");
         }
 
+        // --- NEW ESCAPING LOGIC HERE ---
         if let Some(check_expr) = &f.check {
-            base.push_str(&format!(" CHECK ({})", check_expr));
+            let safe_check = check_expr.replace("{", "{{").replace("}", "}}");
+            base.push_str(&format!(" CHECK ({})", safe_check));
         }
+
+        if let Some(dif) = &f.default {
+            let safe_dif = dif.replace("{", "{{").replace("}", "}}");
+            base.push_str(&format!(" DEFAULT {}", safe_dif));
+        }
+        // -------------------------------
 
         if f.index {
             single_indexes.push((col_name_str.clone(), f.index_type.clone()));
@@ -531,7 +547,6 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
 
             entry.1.push(col_name_str.clone());
 
-            // If an index type is specified on any column in the group, apply it to the whole group
             if entry.0.is_none() && f.index_type.is_some() {
                 entry.0 = f.index_type.clone();
             }
@@ -553,7 +568,6 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
         ddl_parts.join(",\n    ")
     );
 
-    // Append PARTITION BY clause if partition data is present
     if let (Some(kind), Some(col)) = (&table.partition_kind, &table.partition_col) {
         let sql_kind = kind.to_uppercase();
         final_ddl_string.push_str(&format!("\nPARTITION BY {} ({})", sql_kind, col));
@@ -588,11 +602,11 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
             idx_name, table_name, using_clause, joined_cols
         ));
     }
+
     let rawsql_appends = table.rawsql.iter().map(|sql| {
-        // Replace {table_name} with `#tableprefix_yourtable` so the migration runner handles it
+        // Replace {table_name} with `#tableprefix_yourtable`
         let processed_sql = sql.replace("{table_name}", table_name);
 
-        // Safety: ensure it ends with a semicolon
         let processed_sql = if !processed_sql.trim().ends_with(';') {
             format!("{};", processed_sql)
         } else {
@@ -609,8 +623,8 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
         static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         DDL.get_or_init(|| {
             let mut s = format!(#final_ddl_string, #(#format_args),*);
-                        #(#rawsql_appends)*
-                        s
+            #(#rawsql_appends)*
+            s
         }).as_str()
     }
 }
@@ -618,76 +632,6 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
 // =====================================================================
 // ==================== Shared Helpers =================================
 // =====================================================================
-
-fn qualify_type(ty: &Type) -> Type {
-    let mut new_ty = ty.clone();
-
-    if let Type::Path(ref mut tp) = new_ty {
-        // 1. If path has multiple segments (e.g., `chrono::DateTime`),
-        // it is ALREADY explicitly qualified by the user. Do not prefix it!
-        if tp.path.segments.len() > 1 {
-            // We still recurse into generic arguments just in case (e.g. sqlx::types::Json<EntryStatus>)
-            if let Some(segment) = tp.path.segments.last_mut() {
-                if let syn::PathArguments::AngleBracketed(ref mut args) = segment.arguments {
-                    for arg in args.args.iter_mut() {
-                        if let syn::GenericArgument::Type(inner_ty) = arg {
-                            *inner_ty = qualify_type(inner_ty);
-                        }
-                    }
-                }
-            }
-            return new_ty;
-        }
-
-        // 2. Path has exactly 1 segment
-        if let Some(segment) = tp.path.segments.last_mut() {
-            let ident_str = segment.ident.to_string();
-
-            // Recurse into generic wrappers like Option<T>, Json<T>, Vec<T>
-            if let syn::PathArguments::AngleBracketed(ref mut args) = segment.arguments {
-                for arg in args.args.iter_mut() {
-                    if let syn::GenericArgument::Type(inner_ty) = arg {
-                        *inner_ty = qualify_type(inner_ty);
-                    }
-                }
-
-                // If it is a known generic wrapper, return after qualifying its internals.
-                if matches!(ident_str.as_str(), "Option" | "Json" | "Vec" | "HashMap") {
-                    return new_ty;
-                }
-            }
-
-            // 3. Prevent auto-qualifying standard bare types.
-            let is_standard_bare_type = matches!(
-                ident_str.as_str(),
-                "String"
-                    | "str"
-                    | "bool"
-                    | "Value"
-                    | "DateTime"
-                    | "NaiveDateTime"
-                    | "NaiveDate"
-                    | "NaiveTime"
-                    | "Duration"
-                    | "Decimal"
-                    | "Uuid"
-                    | "IpAddr"
-                    | "IpNet"
-            );
-
-            // If it's not a standard type AND not matched by your SQL default types...
-            if !is_standard_bare_type && get_default_sql_type(&ident_str).is_none() {
-                // Auto-qualify to `crate::pg_mod::types::...`
-                let snake_name = to_snake_case(&ident_str);
-                let mod_ident = syn::Ident::new(&snake_name, proc_macro2::Span::call_site());
-                let orig_ident = segment.ident.clone();
-                return syn::parse_quote!(crate::pg_mod::types::#mod_ident::#orig_ident);
-            }
-        }
-    }
-
-    new_ty
-}
 
 fn get_default_sql_type(inner: &str) -> Option<&'static str> {
     match inner {

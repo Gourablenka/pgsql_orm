@@ -1,3 +1,8 @@
+Here is the fully updated, GitHub-ready README.md. It now highlights the associated constants query syntax (e.g., Account::is_active), multiple tables per file, and the updated LLM Context Prompts.
+
+Copy the entire code block below and paste it directly into your README.md file:
+
+Markdown
 <h1 align="center">🚀 pg_orm</h1>
 
 <p align="center">
@@ -5,7 +10,7 @@
 </p>
 
 <p align="center">
-  <code>pg_orm</code> is designed for high-performance enterprise applications. It provides compile-time query building, automatic DDL generation, dynamic tenant prefixing, advanced PostgreSQL extensions (JSONB/LTREE), and seamless partition management—all powered by deeply optimized Rust macros.
+  <code>pg_orm</code> is designed for high-performance enterprise applications. It provides compile-time query building, automatic DDL generation, dynamic tenant prefixing, advanced PostgreSQL extensions (JSONB/LTREE), seamless partition management, and an incredibly intuitive <b>associated-constant query syntax</b>—all powered by deeply optimized Rust macros.
 </p>
 
 ---
@@ -42,7 +47,7 @@ pub enum Status {
     Dead,
 }
 2. Defining Tables
-Use the #[PgTable] attribute macro to define tables. The macro automatically handles standard type resolution and seamlessly supports locally defined Enums/Types.
+Use the #[PgTable] attribute macro to define tables. You can define multiple tables in a single file without namespace collisions. The macro seamlessly supports locally defined Enums/Types natively.
 
 Table-Level Attributes:
 
@@ -56,7 +61,7 @@ Column-Level #[pgsql(...)] Attributes:
 
 Keys & Identity: pk, ai, ai_start = 1000
 
-Constraints: unique, not_null = false, immutable, check = "amount >= 0"
+Constraints: unique, not_null = false, immutable, check = "amount >= 0", default = "'{}'::jsonb"
 
 Foreign Keys: fk = "other_table.id". Tip: Use fk = "self.id" for self-referential hierarchies!
 
@@ -68,17 +73,15 @@ use pg_orm_derive::PgTable;
 #[PgTable]
 #[pgtn = "account"]
 #[rawsql = "ALTER TABLE {table_name} ENABLE ROW LEVEL SECURITY;"]
-#[rawsql = "CREATE POLICY tenant_iso ON {table_name} USING (tenant_id = current_setting('app.tenant')::BIGINT);"]
 pub struct Account {
     #[pgsql(pk, ai)]
     pub account_id: i64,
 
-    #[pgsql(unique, index, index_type = "hash")]
-    pub account_code: String,
+    #[pgsql(unique, type = "VARCHAR(30)", not_null = true)]
+    pub name: String,
 
     // Natively use your local PgTypes!
     pub status: Status, 
-    pub norm_balance: NormalBalance,
 
     // Automatically resolves "self" to this table's dynamically generated name
     #[pgsql(not_null = false, fk = "self.account_id", index)]
@@ -91,6 +94,16 @@ pub struct Account {
     #[pgsql(not_null = false, index_group = "tenant_currency")]
     pub currency_code: Option<String>,
 }
+
+// You can easily define a second table in the exact same file!
+#[PgTable]
+#[pgtn = "journal_entry"]
+pub struct JournalEntry {
+    #[pgsql(pk, ai)]
+    pub entry_id: i64,
+    #[pgsql(fk = "account.account_id")]
+    pub account_id: i64,
+}
 3. Special Types (JSONB & LTREE)
 The ORM natively supports powerful PostgreSQL extensions.
 
@@ -98,20 +111,19 @@ The ORM natively supports powerful PostgreSQL extensions.
 Wrap any serde_json::Value or serializable struct in sqlx::types::Json.
 
 Rust
-#[pgsql(index, index_type = "gin")]
+#[pgsql(index, index_type = "gin", default = "'{}'::jsonb")]
 pub dynamic_dimensions: sqlx::types::Json<serde_json::Value>,
 🌳 LTREE (Hierarchical Paths):
 Use the custom Ltree<T> wrapper to store paths (e.g., "Electronics.Computers"). It automatically handles encoding/decoding.
 
 Rust
 #[pgsql(index, index_type = "gist")]
-pub path: crate::pg_mod::types::ltree::Ltree<String>,
+pub path: pg_orm::pgtype::LTree<String>,
 4. Insertions
 Rust
 let new_account = InsertAccount {
-    account_code: "1000".to_string(),
+    name: "Revenue".to_string(),
     status: Status::Active,
-    norm_balance: NormalBalance::Debit,
     ..Default::default()
 };
 
@@ -120,11 +132,17 @@ let account: Account = Account::insert(new_account)
     .exec(&pool, &migration_state)
     .await?;
 5. Selecting & Joining
+The query builder uses associated constants attached directly to your struct for unmatched IDE autocomplete and safety!
+
 Rust
 let active_accounts = Account::find()
-    .inner_join_related::<JournalLine>()
-    .filter_joined::<JournalLine>(journal_line_column::is_posted.eq(true))
-    .filter(column::tenant_id.eq(1))
+    // Type Account:: and your IDE will auto-complete the columns!
+    .filter(Account::tenant_id.eq(1))
+    .filter(Account::status.eq(Status::Active))
+    
+    .inner_join_related::<JournalEntry>()
+    .filter_joined::<JournalEntry>(JournalEntry::entry_id.gt(100))
+    
     .all(&pool, &migration_state)
     .await?;
 6. Updates & JSONB Mutations
@@ -135,31 +153,32 @@ let mut update_data = UpdateAccount::default();
 update_data.status = Some(Status::Dead).into();
 
 Account::update(update_data)
-    .filter(column::account_id.eq(5))
+    .filter(Account::account_id.eq(5))
     .exec(&pool, &migration_state)
     .await?;
 🔥 Dynamic JSONB Updates:
 Append to or delete from a JSONB object directly in the database without fetching it first!
 
 Rust
-// Generates: column = column || {"new_key": "value"}
-let append_op = column::dynamic_dimensions.jsonb_concat(serde_json::json!({"new_key": "value"}));
+// Generates: meta = meta || {"new_key": "value"}
+let mut update = UpdateAccount::default();
+update.meta = Account::meta.jsonb_concat(serde_json::json!({"new_key": "value"})).into();
 
-// Generates: column = column - "old_key"
-let delete_op = column::dynamic_dimensions.jsonb_delete_key("old_key".to_string());
+// Generates: meta = meta - "old_key"
+let delete_op = Account::meta.jsonb_delete_key("old_key".to_string());
 7. Deletions
 By default, deletions require a .filter() to prevent accidental table wipes.
 
 Rust
 Account::delete()
-    .filter(column::status.eq(Status::Dead))
+    .filter(Account::status.eq(Status::Dead))
     .exec(&pool, &migration_state)
     .await?;
 
 // Unconditional wipe (requires explicit opt-in)
 Account::delete().allow_unconditional().exec(&pool, &mig).await?;
 8. Advanced Filtering
-All columns grant access to rich SQL operators via column::col_name:
+All columns grant access to rich SQL operators via Model::column_name:
 
 Standard & Text: .eq(), .ne(), .gt(), .lte(), .is_null(), .is_in(vec), .between(l, h), .like(), .ilike(), .regex() (~)
 
@@ -168,7 +187,7 @@ JSONB Filters: .jsonb_contains(val), .jsonb_is_contained(val), .jsonb_has_key("k
 LTREE Filters: .ltree_ancestor_of("A.B"), .ltree_descendant_of("A"), .ltree_matches("*.B.*")
 
 9. Migrations & DDL Generation
-CreateMigration acts as your single source of truth, dynamically generating the full schema (Tables, Enums, Indexes, Checks, and Raw SQL).
+CreateMigration acts as your single source of truth, dynamically generating the full schema (Tables, Enums, Indexes, Checks, Default values, and Raw SQL).
 
 Rust
 use pg_orm::create_migration::CreateMigration;
@@ -176,6 +195,7 @@ use pg_orm::create_migration::CreateMigration;
 let mut migrator = CreateMigration::new(current_migration_state);
 migrator.add_type::<Status>();
 migrator.add_table::<Account::Create>();
+migrator.add_table::<JournalEntry::Create>();
 
 let sql_script = migrator.prepare();
 sqlx::query(&sql_script).execute(&pool).await?;
@@ -201,19 +221,19 @@ I am using a custom Rust ORM built on top of `sqlx`. Please follow these exact r
 
 ## 1. Table Definitions
 - Use `#[PgTable]` and `#[pgtn = "table_name"]`. Do NOT manually derive `sqlx::FromRow`, `Clone`, or `Debug`.
-- `#[pgsql(...)]` constraints: `pk`, `ai`, `unique`, `not_null = false`, `fk = "table.col"`, `index`, `index_type="gin"`, `index_group="group_name"`, `check="val > 0"`.
+- `#[pgsql(...)]` constraints: `pk`, `ai`, `unique`, `not_null = false`, `fk = "table.col"`, `index`, `index_type="gin"`, `index_group="group_name"`, `check="val > 0"`, `default="'{}'::jsonb"`.
 - Table-level raw SQL: `#[rawsql = "ALTER TABLE {table_name} ENABLE ROW LEVEL SECURITY;"]`.
 - To reference a column in the same table for a foreign key, use `fk = "self.column_name"`.
 - Custom enums and local types can be used natively without module prefixes (e.g., `pub status: Status`).
-- Types like `chrono::DateTime`, `sqlx::types::Json`, and `Ltree` are supported automatically.
+- Types like `chrono::DateTime`, `sqlx::types::Json`, and `Ltree` are supported automatically. Multiple tables can be declared in one file.
 
 ## 2. Type Definitions (Enums)
 - Use `#[PgType]` and `#[pgtype(name = "enum_name", public = true)]`.
 - Do NOT manually add `sqlx::Type` or `serde` derives; the macro injects them.
 
-## 3. Query Building
+## 3. Query Building (Associated Constants)
 - The macro generates `Insert{Model}` and `Update{Model}` structs automatically.
-- It generates a `column` module for type-safe filtering.
+- Column references are associated constants on the struct itself (e.g., `User::email.eq("a@b.com")`). Do NOT use `column::email`.
 - **Filters:** `.eq()`, `.gt()`, `.is_in(vec)`, `.between(low, high)`, `.ilike()`, `.regex()`.
 - **JSONB Filters:** `.jsonb_contains()`, `.jsonb_has_key()`.
 - **JSONB Updates:** `.jsonb_concat(json)`, `.jsonb_delete_key("key")`.
@@ -223,11 +243,11 @@ I am using a custom Rust ORM built on top of `sqlx`. Please follow these exact r
 - Executors (`.exec()`, `.all()`, `.one()`, `.fetch_one()`) require TWO arguments: `(&pool, &migration_state)`.
 - **Insert Example:** `User::insert(InsertUser { email: "a".into(), ..Default::default() }).returning(&["*"]).exec(&pool, &mig).await?;`
 - **Update Example:** (Fields use `SetVal`)
-  `let mut data = UpdateUser::default(); data.email = Some("b".into()).into(); User::update(data).filter(column::id.eq(1)).exec(&pool, &mig).await?;`
+  `let mut data = UpdateUser::default(); data.email = Some("b".into()).into(); User::update(data).filter(User::id.eq(1)).exec(&pool, &mig).await?;`
 Ultra-Condensed Context (< 300 Tokens)
 Plaintext
 # Custom Rust `pg_orm` (sqlx) Context
-Macros auto-inject derives (Debug, Clone, sqlx::FromRow/Type, serde, etc.). Do not add manually.
+Macros auto-inject derives (Debug, Clone, sqlx::FromRow/Type, serde). Multiple tables per file are supported.
 
 **1. Types:**
 `#[PgType] #[pgtype(name="status", public=true)] pub enum Status { Active, #[default] Dead }`
@@ -240,20 +260,19 @@ pub struct User {
     #[pgsql(pk, ai)] pub id: i64,
     #[pgsql(unique, index, index_type="hash")] pub email: String,
     #[pgsql(not_null=false, fk="self.id", index_group="dim_idx")] pub parent_id: Option<i64>,
-    #[pgsql(check="amount > 0")] pub amount: Decimal,
-    pub tags: sqlx::types::Json<serde_json::Value>,
-    pub path: crate::pg_mod::types::ltree::Ltree<String>,
+    #[pgsql(check="amount > 0", default="'{}'::jsonb")] pub meta: sqlx::types::Json<serde_json::Value>,
+    pub path: pg_orm::pgtype::LTree<String>,
     pub status: Status, // Local types used natively
 }
 
-Auto-generates: InsertUser, UpdateUser, and column::* markers.
+Auto-generates: InsertUser, UpdateUser, and `User::col_name` query markers.
 
 **3. Queries (Executors need `(&pool, &mig)`):**
 - **Insert:** `User::insert(InsertUser { email: "a".into(), ..Default::default() }).returning(&["*"]).exec(&pool, &mig).await?;`
-- **Select/Join:** `User::find().inner_join_related::<Post>().filter(column::id.eq(1)).all(&pool, &mig).await?;`
-- **Update (Uses `SetVal` wrappers):** `let mut u = UpdateUser::default(); u.email = Some("b".into()).into(); User::update(u).filter(column::id.is_in(vec![1])).exec(&pool, &mig).await?;`
+- **Select/Join:** `User::find().inner_join_related::<Post>().filter(User::id.eq(1)).all(&pool, &mig).await?;`
+- **Update (Uses `SetVal` wrappers):** `let mut u = UpdateUser::default(); u.email = Some("b".into()).into(); User::update(u).filter(User::id.is_in(vec![1])).exec(&pool, &mig).await?;`
 
-**4. Operators (`column::col_name.operator(...)`):**
+**4. Operators (`Model::col_name.operator(...)`):**
 - *Standard:* `.eq(), .gt(), .like(), .is_in(), .between(), .is_null()`
 - *JSONB:* `.jsonb_contains(), .jsonb_has_key(), .jsonb_concat()`
 - *LTREE:* `.ltree_ancestor_of(), .ltree_descendant_of(), .ltree_matches()`
