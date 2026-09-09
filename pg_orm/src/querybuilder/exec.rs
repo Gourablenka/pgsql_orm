@@ -61,6 +61,7 @@ pub trait Fetch: Buildable {
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin,
     {
         let (sql, args) = self.build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_all(executor)
             .await?)
@@ -76,6 +77,7 @@ pub trait Fetch: Buildable {
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin,
     {
         let (sql, args) = self.build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_one(executor)
             .await?)
@@ -91,6 +93,7 @@ pub trait Fetch: Buildable {
         O: for<'r> FromRow<'r, PgRow> + Send + Unpin,
     {
         let (sql, args) = self.build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_optional(executor)
             .await?)
@@ -118,6 +121,7 @@ pub trait FetchReturning: Buildable + ReturningClause {
         let (sql, args) = self
             .ensure_returning(&O::returning_sql())
             .build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_all(executor)
             .await?)
@@ -135,6 +139,7 @@ pub trait FetchReturning: Buildable + ReturningClause {
         let (sql, args) = self
             .ensure_returning(&O::returning_sql())
             .build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_one(executor)
             .await?)
@@ -152,6 +157,7 @@ pub trait FetchReturning: Buildable + ReturningClause {
         let (sql, args) = self
             .ensure_returning(&O::returning_sql())
             .build_sql(migration)?;
+        println!("\n fetch sql=>>{}", sql.clone());
         Ok(sqlx::query_as_with(sqlx::AssertSqlSafe(sql.as_str()), args)
             .fetch_optional(executor)
             .await?)

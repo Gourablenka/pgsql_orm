@@ -1,5 +1,5 @@
-use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
-use sqlx::{Decode, Encode, Postgres, Type};
+use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueFormat, PgValueRef};
+use sqlx::{Decode, Encode, Postgres, Type, ValueRef};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::str::FromStr;
 
@@ -28,6 +28,7 @@ impl<T: ToString> Display for LTree<T> {
         write!(f, "{}", joined)
     }
 }
+
 // ==========================================
 // 2. SQLx Type Registration
 // ==========================================
@@ -38,28 +39,74 @@ impl<T> Type<Postgres> for LTree<T> {
 }
 
 // ==========================================
-// 3. SQLx Encode (Vec<T> -> "a.b.c")
+// 3. SQLx Encode (Vec<T> -> Binary "ltree")
+// ==========================================
+// ==========================================
+// 3. SQLx Encode (Vec<T> -> Binary "ltree")
 // ==========================================
 impl<'q, T: ToString> Encode<'q, Postgres> for LTree<T> {
     fn encode_by_ref(
         &self,
         buf: &mut PgArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
-        // <-- Updated return type
-        let joined = self.to_string(); // Uses the Display trait above
-        Encode::<Postgres>::encode(joined, buf)
+        let joined = self.to_string(); // e.g., "root.cash"
+
+        // PostgreSQL ltree binary format requires a version byte (1) first!
+        buf.push(1);
+
+        // Then we push the actual utf8 string bytes
+        buf.extend_from_slice(joined.as_bytes());
+
+        // Print the string and the raw bytes (version byte 1 + string bytes)
+        println!(
+            "Encoded LTree value: '{}' -> binary payload: [1, {:?}]",
+            joined,
+            joined.as_bytes()
+        );
+
+        Ok(sqlx::encode::IsNull::No)
+    }
+
+    fn produces(&self) -> Option<PgTypeInfo> {
+        Some(PgTypeInfo::with_name("ltree"))
+    }
+
+    fn size_hint(&self) -> usize {
+        // 1 byte for version + length of the string
+        self.to_string().len() + 1
     }
 }
 
 // ==========================================
-// 4. SQLx Decode ("a.b.c" -> Vec<T>)
+// 4. SQLx Decode (Binary "ltree" -> Vec<T>)
 // ==========================================
 impl<'r, T: FromStr> Decode<'r, Postgres> for LTree<T>
 where
     T::Err: std::error::Error + Send + Sync + 'static,
 {
     fn decode(value: PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-        let s = <&str as Decode<Postgres>>::decode(value)?;
+        let bytes = value.as_bytes()?;
+        let format = value.format();
+
+        if bytes.is_empty() {
+            return Ok(LTree { tree: Vec::new() });
+        }
+
+        // SQLx can sometimes send data in Text format, but usually uses Binary for custom types.
+        // We handle both safely just in case.
+        let s = match format {
+            PgValueFormat::Binary => {
+                // Check and strip the version byte
+                if bytes[0] != 1 {
+                    return Err(format!("Unsupported ltree version number: {}", bytes[0]).into());
+                }
+                std::str::from_utf8(&bytes[1..])?
+            }
+            PgValueFormat::Text => {
+                // If text, there is no version byte
+                std::str::from_utf8(bytes)?
+            }
+        };
 
         if s.is_empty() {
             return Ok(LTree { tree: Vec::new() });

@@ -14,4 +14,8 @@ pub enum QueryBuildError {
     Db(#[from] sqlx::Error),
     #[error("Update query set not found ")]
     UpdateSet,
+    #[error("insert has no rows to build")]
+    EmptyInsert,
+    #[error("row {0} has {1} column(s), expected {2} (all rows must set the same columns)")]
+    ColumnMismatch(usize, usize, usize),
 }

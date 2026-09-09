@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sqlx::{Error, Executor, PgPool};
+use sqlx::{Error, Executor, PgPool, Postgres};
 
 use crate::{
     create_migration::init::CreateMigration, pgtable::pg_table::PgTable, pgtype::pg_type::PgType,
@@ -70,5 +70,81 @@ impl Migration {
     pub fn get_prefixed_type_name<T: PgType>(&self) -> String {
         let name = T::type_name();
         format!("{}.{}", self.schema, name)
+    }
+}
+pub struct DbChecks;
+impl DbChecks {
+    /// Check if a database exists (must connect to `postgres` or another superuser DB)
+    pub async fn database_exists<E>(conn: &mut E, db: &str) -> Result<bool, sqlx::Error>
+    where
+        for<'c> &'c mut E: Executor<'c, Database = Postgres>,
+    {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT datname FROM pg_database WHERE datname = $1")
+                .bind(db)
+                .fetch_optional(conn)
+                .await?;
+
+        Ok(row.is_some())
+    }
+
+    /// Check if a schema exists inside current database
+    pub async fn schema_exists<E>(conn: &mut E, schema: &str) -> Result<bool, sqlx::Error>
+    where
+        for<'c> &'c mut E: Executor<'c, Database = Postgres>,
+    {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT schema_name FROM information_schema.schemata WHERE schema_name = $1",
+        )
+        .bind(schema)
+        .fetch_optional(conn)
+        .await?;
+
+        Ok(row.is_some())
+    }
+
+    /// Check if a type exists with fully qualified name db.schema.type
+    pub async fn type_exists<E>(
+        conn: &mut E,
+        schema: &str,
+        type_name: &str,
+    ) -> Result<bool, sqlx::Error>
+    where
+        for<'c> &'c mut E: Executor<'c, Database = Postgres>,
+    {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT t.typname
+             FROM pg_type t
+             JOIN pg_namespace n ON n.oid = t.typnamespace
+             WHERE n.nspname = $1 AND t.typname = $2",
+        )
+        .bind(schema)
+        .bind(type_name)
+        .fetch_optional(conn)
+        .await?;
+
+        Ok(row.is_some())
+    }
+
+    /// Check if a table exists with fully qualified name db.schema.table
+    pub async fn table_exists<E>(
+        conn: &mut E,
+        schema: &str,
+        table: &str,
+    ) -> Result<bool, sqlx::Error>
+    where
+        for<'c> &'c mut E: Executor<'c, Database = Postgres>,
+    {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT table_name
+             FROM information_schema.tables
+             WHERE table_schema = $1 AND table_name = $2",
+        )
+        .bind(schema)
+        .bind(table)
+        .fetch_optional(conn)
+        .await?;
+
+        Ok(row.is_some())
     }
 }

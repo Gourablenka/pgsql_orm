@@ -1,11 +1,15 @@
-use std::collections::HashMap;
 use crate::{
-    CreateTableTrait, create_migration::{create_table::CreateTable, create_type::CreateType}, create_schema, migration::Migration, pgtable::pg_table::PgTable, pgtype::pg_type::PgType,
+    CreateTableTrait,
+    create_migration::{create_table::CreateTable, create_type::CreateType},
+    create_schema,
+    migration::Migration,
+    pgtable::pg_table::PgTable,
+    pgtype::pg_type::PgType,
 };
-
+use std::collections::HashMap;
 
 pub struct CreateMigration {
-   pub migration: Migration,
+    pub migration: Migration,
     type_list: Vec<CreateType>,
     table_list: Vec<CreateTable>,
     // THE REGISTRY: Maps base table name -> fully prefixed table name
@@ -30,15 +34,18 @@ impl CreateMigration {
     pub fn add_table<D: PgTable>(&mut self) {
         let base_name = D::table_name().to_string();
         let prefix = self.migration.get_schema_prefix();
-        
+
         // 1. Calculate the final prefixed name for this table
         let prefixed_name = format!("{}_{}", prefix, base_name);
-        
+
         // 2. Register it so other tables can find it during FK resolution
         self.table_registry.insert(base_name.clone(), prefixed_name);
 
-        let cols: HashMap<String, String> = D::_all_cols().into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        
+        let cols: HashMap<String, String> = D::_all_cols()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+
         let tab = CreateTable::new(
             base_name,
             cols,
@@ -47,9 +54,9 @@ impl CreateMigration {
                 .iter()
                 .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
                 .collect(),
-            self.migration.clone()
+            self.migration.clone(),
         );
-        
+
         self.table_list.push(tab);
     }
 
@@ -66,32 +73,32 @@ impl CreateMigration {
     fn create_all_tables(&mut self) -> (String, String) {
         // ALGORITHM STEP 2: Resolve FKs before execution
         let current_prefix = self.migration.get_schema_prefix();
-        
+
         for tab in &mut self.table_list {
             let fks_to_resolve = tab.get_raw_fks();
-            
+
             for (_, target_base_tab, _) in fks_to_resolve {
-                if target_base_tab == "self" { continue; }
-                
+                if target_base_tab == "self" {
+                    continue;
+                }
+
                 // Lookup in registry. If not found, fallback to assuming it shares the current prefix.
-                let resolved_target_name = if let Some(registered_name) = self.table_registry.get(&target_base_tab) {
-                    registered_name.clone()
-                } else {
-                    format!("{}_{}", current_prefix, target_base_tab)
-                };
-                
+                let resolved_target_name =
+                    if let Some(registered_name) = self.table_registry.get(&target_base_tab) {
+                        registered_name.clone()
+                    } else {
+                        format!("{}_{}", current_prefix, target_base_tab)
+                    };
+
                 // Inject the resolved name into the table's state
                 tab.set_fk_resolved_name(target_base_tab.clone(), resolved_target_name);
             }
         }
 
         // ALGORITHM STEP 3: Execute (Extract DDLs)
-        let (tabsqls, fksqls): (Vec<_>, Vec<_>) = self
-            .table_list
-            .iter()
-            .map(|t| t.execute())
-            .unzip();
-            
+        let (tabsqls, fksqls): (Vec<_>, Vec<_>) =
+            self.table_list.iter().map(|t| t.execute()).unzip();
+
         let tabsql = tabsqls.join("\n\n");
         let fksql = fksqls.join("\n\n");
         (tabsql, fksql)
@@ -99,12 +106,16 @@ impl CreateMigration {
 
     pub fn prepare(&mut self) -> String {
         let mut sqls = Vec::new();
-        sqls.push(create_schema(&self.migration.get_dbname().as_str(), self.migration.get_schema().as_str()));
+        sqls.push("CREATE EXTENSION IF NOT EXISTS ltree;".to_string());
+        sqls.push(create_schema(
+            &self.migration.get_dbname().as_str(),
+            self.migration.get_schema().as_str(),
+        ));
         sqls.push(self.create_all_types());
-        
+
         // Note: create_all_tables requires &mut self now because it resolves FKs internally
-        let (tabs, fks) = self.create_all_tables(); 
-        
+        let (tabs, fks) = self.create_all_tables();
+
         sqls.push(tabs);
         sqls.push(fks);
 

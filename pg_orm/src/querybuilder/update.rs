@@ -2,8 +2,8 @@ use super::condition::Condition;
 use super::error::QueryBuildError;
 use super::exec::{Buildable, ReturningClause};
 use super::expr::SetExpr;
-use crate::migration::Migration;
 use crate::PgTable;
+use crate::migration::Migration;
 use sqlx::postgres::PgArguments;
 use std::fmt::Write as _;
 
@@ -15,7 +15,11 @@ pub struct Update<T: PgTable> {
 
 impl<T: PgTable> Update<T> {
     pub fn new() -> Self {
-        Self { sets: Vec::new(), condition: Condition::all(), returning: None }
+        Self {
+            sets: Vec::new(),
+            condition: Condition::all(),
+            returning: None,
+        }
     }
 
     pub fn set(mut self, expr: SetExpr<T>) -> Self {
@@ -62,7 +66,8 @@ impl<T: PgTable> Buildable for Update<T> {
 
         if !self.condition.is_empty() {
             let mut where_sql = String::new();
-            self.condition.build_into(&mut where_sql, &mut args)?;
+            self.condition
+                .build_into(&mut where_sql, &mut args, migration)?;
             write!(sql, " WHERE {where_sql}").ok();
         }
 

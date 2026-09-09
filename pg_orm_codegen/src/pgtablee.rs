@@ -214,7 +214,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
 
     // 1. Auto-Inject core derives on the model!
     let extra_derives: syn::Attribute = syn::parse_quote! {
-        #[derive(Debug, Clone, sqlx::FromRow)]
+        #[pg_orm::FromRRow]
     };
     clean_input.attrs.push(extra_derives);
 
@@ -278,7 +278,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
 
     let part_col_ty = if let Some(col) = &table_meta.partition_col {
         let col_ident = syn::Ident::new(col, proc_macro2::Span::call_site());
-        quote! { column::#col_ident }
+        quote! { #module_name::#col_ident }
     } else {
         quote! { pg_orm::create_migration::create_table::partition_kind::NoColPart }
     };
@@ -418,7 +418,9 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
 
     let insert_mapping = parsed_fields
         .iter()
-        .filter(|f| !f.ai && !f.immutable)
+        // ✅ CORRECT: We only skip Auto-Increment fields on Insert.
+        // Immutable fields MUST be inserted initially!
+        .filter(|f| !f.ai)
         .map(|f| {
             let ident = &f.ident;
             quote! {

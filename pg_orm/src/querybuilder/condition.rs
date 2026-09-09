@@ -1,6 +1,6 @@
 use super::error::QueryBuildError;
 use super::expr::SimpleExpr;
-use crate::PgTable;
+use crate::{Migration, PgTable};
 use sqlx::postgres::PgArguments;
 
 #[derive(Debug, Clone)]
@@ -21,10 +21,16 @@ pub struct Condition<T: PgTable> {
 
 impl<T: PgTable> Condition<T> {
     pub fn all() -> Self {
-        Self { combinator: Combinator::And, nodes: Vec::new() }
+        Self {
+            combinator: Combinator::And,
+            nodes: Vec::new(),
+        }
     }
     pub fn any() -> Self {
-        Self { combinator: Combinator::Or, nodes: Vec::new() }
+        Self {
+            combinator: Combinator::Or,
+            nodes: Vec::new(),
+        }
     }
     pub fn add(mut self, expr: SimpleExpr<T>) -> Self {
         self.nodes.push(CondNode::Leaf(expr));
@@ -42,6 +48,7 @@ impl<T: PgTable> Condition<T> {
         self,
         sql: &mut String,
         args: &mut PgArguments,
+        migration: &Migration,
     ) -> Result<(), QueryBuildError> {
         if self.nodes.is_empty() {
             return Ok(());
@@ -55,18 +62,18 @@ impl<T: PgTable> Condition<T> {
                 });
             }
             match node {
-                CondNode::Leaf(expr) => expr.build_into(sql, args)?,
-                CondNode::Nested(cond) => cond.build_into(sql, args)?,
+                CondNode::Leaf(expr) => expr.build_into(sql, args, migration)?,
+                CondNode::Nested(cond) => cond.build_into(sql, args, migration)?,
             }
         }
         sql.push(')');
         Ok(())
     }
 
-    pub fn build(self) -> Result<(String, PgArguments), QueryBuildError> {
+    pub fn build(self, migration: &Migration) -> Result<(String, PgArguments), QueryBuildError> {
         let mut sql = String::new();
         let mut args = PgArguments::default();
-        self.build_into(&mut sql, &mut args)?;
+        self.build_into(&mut sql, &mut args, migration)?;
         Ok((sql, args))
     }
 }
