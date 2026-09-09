@@ -1,6 +1,6 @@
 use super::condition::Condition;
 use super::error::QueryBuildError;
-use crate::PgTable;
+use crate::{Migration, PgTable};
 use sqlx::postgres::PgArguments;
 use std::marker::PhantomData;
 
@@ -13,7 +13,12 @@ pub struct JoinOn<L: PgTable, R: PgTable> {
 
 impl<L: PgTable, R: PgTable> JoinOn<L, R> {
     pub(crate) fn new(left_col: &'static str, right_col: &'static str) -> Self {
-        Self { left_col, right_col, _l: PhantomData, _r: PhantomData }
+        Self {
+            left_col,
+            right_col,
+            _l: PhantomData,
+            _r: PhantomData,
+        }
     }
 }
 
@@ -52,6 +57,7 @@ pub(crate) trait ErasedCondition: Send {
         self: Box<Self>,
         sql: &mut String,
         args: &mut PgArguments,
+        migration: &Migration,
     ) -> Result<(), QueryBuildError>;
 }
 
@@ -60,7 +66,8 @@ impl<U: PgTable> ErasedCondition for Condition<U> {
         self: Box<Self>,
         sql: &mut String,
         args: &mut PgArguments,
+        migration: &Migration,
     ) -> Result<(), QueryBuildError> {
-        Condition::build_into(*self, sql, args)
+        Condition::build_into(*self, sql, args, migration)
     }
 }

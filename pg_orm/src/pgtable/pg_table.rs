@@ -6,11 +6,12 @@ use crate::create_migration::create_table::partition_kind::BuildTabPart;
 //////////////////////
 /// Column
 /// /////////////////
-/// 
+///
 /// SqlType will be the column rust type
 pub trait Column: Send + Sync + 'static {
     type Table: PgTable;
-    type RustType:Clone+sqlx::Encode<'static, Postgres>
+    type RustType: Clone
+        + sqlx::Encode<'static, Postgres>
         + sqlx::Type<Postgres>
         + Send
         + Sync
@@ -59,10 +60,7 @@ pub trait PgTable: Sync + Send + Sized {
         Self::_all_cols()
             .get(col)
             .cloned() // Use .cloned() instead of .copied() for Strings
-            .ok_or_else(|| QueryBuildError::UnknownColumn(
-                col.to_string(),
-                Self::table_name(),
-            ))
+            .ok_or_else(|| QueryBuildError::UnknownColumn(col.to_string(), Self::table_name()))
     }
 
     fn fk_list() -> &'static [(&'static str, &'static str, &'static str)] {
@@ -76,6 +74,18 @@ pub trait PgTable: Sync + Send + Sized {
     fn insert(data: Self::Insert) -> Insert<Self> {
         Insert::new().set_bulk(data.get_filled_cols())
     }
+    fn insert_many(data: Vec<Self::Insert>) -> Insert<Self> {
+        let mut insert = Insert::new();
+        let mut rows = data.into_iter();
+
+        if let Some(first) = rows.next() {
+            insert = insert.set_bulk(first.get_filled_cols());
+        }
+        for row in rows {
+            insert = insert.new_row().set_bulk(row.get_filled_cols());
+        }
+        insert
+    }
 
     fn update(data: Self::Update) -> Update<Self> {
         Update::new().set_bulk(data.get_filled_cols())
@@ -87,22 +97,22 @@ pub trait PgTable: Sync + Send + Sized {
 }
 //query example :: INSERT INTO 2355536POD.sales_orders (customer_name, current_status) VALUES ('Jane Doe'::TEXT, 'shipped'::public.order_status);
 /*use sqlx::{Type, Encode, Decode, Postgres};
-use crate::CURRENT_PGDB_STATE; 
+use crate::CURRENT_PGDB_STATE;
 
 pub trait PgType: Sync + Send + Type<Postgres> + for<'r> Decode<'r, Postgres> + for<'q> Encode<'q, Postgres> {
     fn type_name() -> &'static str;
-    
+
     fn is_public()->bool{
         true
     }
-    
+
     fn get_schema_type_name() -> String {
         let schema;
         if !Self::is_public(){
            schema = CURRENT_PGDB_STATE.try_with(|state| {
             state.clone().migration.get_schema()
         })
-        // FIX: Use `unwrap_or` for a direct value, 
+        // FIX: Use `unwrap_or` for a direct value,
         // OR use `unwrap_or_else(|_| "public".to_string())`
         .unwrap();
         }else {
@@ -110,9 +120,9 @@ pub trait PgType: Sync + Send + Type<Postgres> + for<'r> Decode<'r, Postgres> + 
         }
         format!("{}.{}", schema, Self::type_name())
     }
-    
+
     fn sql_ddl() -> &'static str;
-}  
+}
 
 macro created on these and columns config variation parameters should be minimum these
     pg_type: String,

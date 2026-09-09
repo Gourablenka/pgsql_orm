@@ -30,33 +30,120 @@ pub trait ColumnTrait: Column + Copy {
     // ==========================================
     // Pattern Matching
     // ==========================================
-    fn like(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("LIKE", pattern)
+    // NOTE: pattern is always `String`/text, independent of the column's
+    // `RustType`. Using `Self::RustType` here was wrong — it made these
+    // methods uncallable on any non-String column, and semantically
+    // conflated "the column's stored type" with "the text pattern you
+    // match against" (Postgres casts non-text columns to text for LIKE
+    // anyway, so the pattern itself is always text).
+    fn like(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "LIKE",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn not_like(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("NOT LIKE", pattern)
+    fn not_like(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "NOT LIKE",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn ilike(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("ILIKE", pattern)
+    fn ilike(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "ILIKE",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn not_ilike(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("NOT ILIKE", pattern)
+    fn not_ilike(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "NOT ILIKE",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
 
     // ==========================================
     // PostgreSQL Regex Matching
     // ==========================================
-    fn regex(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("~", pattern)
+    // Same reasoning as LIKE/ILIKE above: pattern is always text.
+    fn regex(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "~",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn iregex(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("~*", pattern)
+    fn iregex(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "~*",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn not_regex(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("!~", pattern)
+    fn not_regex(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "!~",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
-    fn not_iregex(self, pattern: Self::RustType) -> SimpleExpr<Self::Table> {
-        cmp::<Self>("!~*", pattern)
+    fn not_iregex(self, pattern: String) -> SimpleExpr<Self::Table> {
+        SimpleExpr {
+            column: Self::NAME,
+            kind: ExprKind::Cmp {
+                op: "!~*",
+                bind: Box::new(move |args| {
+                    args.add(pattern)?;
+                    Ok(args.len())
+                }),
+            },
+            _table: PhantomData,
+        }
     }
 
     // ==========================================
@@ -153,17 +240,14 @@ pub trait ColumnTrait: Column + Copy {
     // ==========================================
     // JSONB Filtering (Where Clauses)
     // ==========================================
-    /// Does the left JSON value contain the right JSON path/value?
     fn jsonb_contains(self, value: Self::RustType) -> SimpleExpr<Self::Table> {
         cmp::<Self>("@>", value)
     }
 
-    /// Is the left JSON value contained within the right JSON value?
     fn jsonb_is_contained(self, value: Self::RustType) -> SimpleExpr<Self::Table> {
         cmp::<Self>("<@", value)
     }
 
-    /// Does the JSON string exist as a top-level key?
     fn jsonb_has_key(self, key: String) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -178,7 +262,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Do ANY of these strings exist as top-level keys?
     fn jsonb_has_any_keys(self, keys: Vec<String>) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -193,7 +276,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Do ALL of these strings exist as top-level keys?
     fn jsonb_has_all_keys(self, keys: Vec<String>) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -211,8 +293,6 @@ pub trait ColumnTrait: Column + Copy {
     // ==========================================
     // JSONB Mutations (Update Clauses)
     // ==========================================
-    /// Adds or updates a JSONB object into the existing column.
-    /// Generates: `column = column || $1`
     fn jsonb_concat(self, value: Self::RustType) -> SetExpr<Self::Table> {
         SetExpr {
             column: Self::NAME,
@@ -225,8 +305,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Deletes a key from the JSONB object.
-    /// Generates: `column = column - $1`
     fn jsonb_delete_key(self, key: String) -> SetExpr<Self::Table> {
         SetExpr {
             column: Self::NAME,
@@ -239,8 +317,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Deletes a path (nested keys/array indices) from the JSONB object.
-    /// Generates: `column = column #- $1`
     fn jsonb_delete_path(self, path: Vec<String>) -> SetExpr<Self::Table> {
         SetExpr {
             column: Self::NAME,
@@ -256,7 +332,6 @@ pub trait ColumnTrait: Column + Copy {
     // ==========================================
     // LTREE Filtering (Where Clauses)
     // ==========================================
-    /// Is the column an ancestor of the provided path? (e.g. 'Top.Science' is ancestor of 'Top.Science.Astronomy')
     fn ltree_ancestor_of(self, path: String) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -271,7 +346,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Is the column a descendant of the provided path?
     fn ltree_descendant_of(self, path: String) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -286,7 +360,6 @@ pub trait ColumnTrait: Column + Copy {
         }
     }
 
-    /// Does the column match an lquery? (e.g. 'Top.*.Astronomy')
     fn ltree_matches(self, lquery: String) -> SimpleExpr<Self::Table> {
         SimpleExpr {
             column: Self::NAME,
@@ -315,7 +388,7 @@ pub trait ColumnTrait: Column + Copy {
                 args.add(v)?;
                 Ok(args.len())
             })),
-            op: None, // Standard assignment
+            op: None,
             _table: PhantomData,
         }
     }
