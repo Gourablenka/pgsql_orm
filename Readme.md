@@ -87,7 +87,7 @@ Use the `#[PgTable]` attribute macro on Rust structs to map them to PostgreSQL t
 
 ### Attributes Reference
 - **Table-level**: `#[pgtn = "table_name"]`, `#[partition = "Hash(col)"]`, `#[rawsql = "..."]`
-- **Column-level `#[pgsql(...)]`**: `pk`, `ai`, `ai_start = 1000`, `unique`, `not_null = false`, `immutable`, `check = "expr"`, `default = "val"`, `fk = "table.col"`, `index`, `index_type = "gin"`, `index_group = "name"`.
+- **Column-level `#[pgsql(...)]`**: `pk`, `ai`, `ai_start = 1000`, `unique`, `unique_group = "name"`, `not_null = false`, `immutable`, `check = "expr"`, `default = "val"`, `fk = "table.col"`, `index`, `index_type = "gin"`, `index_group = "name"`.
 
 #### Usage Example
 ```rust

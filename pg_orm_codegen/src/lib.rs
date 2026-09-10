@@ -5,7 +5,6 @@ use std::fs;
 use std::path::Path;
 use syn::{Data, DeriveInput, Fields, Type};
 
-pub mod pgtable;
 pub mod pgtablee;
 enum FileType {
     PgType,

@@ -37,6 +37,7 @@ struct ParsedField {
     check: Option<String>,
     immutable: bool,
     default: Option<String>,
+    unique_group: Option<String>,
 }
 
 impl ParsedField {
@@ -59,6 +60,7 @@ impl ParsedField {
             check: None,
             immutable: false,
             default: None,
+            unique_group: None,
         }
     }
 }
@@ -175,6 +177,9 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
                     } else if meta.path.is_ident("index_group") {
                         let val: syn::LitStr = meta.value()?.parse()?;
                         pf.index_group = Some(val.value());
+                    } else if meta.path.is_ident("unique_group") {
+                        let val: syn::LitStr = meta.value()?.parse()?;
+                        pf.unique_group = Some(val.value());
                     } else if meta.path.is_ident("not_null") {
                         let val: syn::LitBool = meta.value()?.parse()?;
                         pf.not_null = val.value;
@@ -485,6 +490,8 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
 
     let mut index_groups: std::collections::HashMap<String, (Option<String>, Vec<String>)> =
         std::collections::HashMap::new();
+    let mut unique_groups: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     let mut single_indexes: Vec<(String, Option<String>)> = Vec::new();
     let mut pks = Vec::new();
 
@@ -553,6 +560,12 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
                 entry.0 = f.index_type.clone();
             }
         }
+        if let Some(group) = &f.unique_group {
+            unique_groups
+                .entry(group.clone())
+                .or_default()
+                .push(col_name_str.clone());
+        }
 
         ddl_parts.push(base);
     }
@@ -602,6 +615,16 @@ fn generate_ddl_stream(table: &ParsedTable, fields: &[ParsedField]) -> TokenStre
         final_ddl_string.push_str(&format!(
             "\nCREATE INDEX {} ON {}{} ({});",
             idx_name, table_name, using_clause, joined_cols
+        ));
+    }
+
+    for (group_name, cols) in unique_groups {
+        let uq_name = format!("{}_{}_uq", tn, group_name);
+        let joined_cols = cols.join(", ");
+
+        final_ddl_string.push_str(&format!(
+            "\nCREATE UNIQUE INDEX {} ON {} ({});",
+            uq_name, table_name, joined_cols
         ));
     }
 
