@@ -63,8 +63,9 @@ A Tokio task-local variable storing the active `DbState` for the current asynchr
 Use the `#[PgType]` attribute macro to declare custom PostgreSQL Enums or Composite types.
 
 ### Macro: `#[PgType]`
-- **Attributes**: `#[pgtype(name = "enum_name", public = true)]`
+- **Attributes**: `#[pgtype(name = "enum_name", public = true, rawsql = "CUSTOM SQL;")]`
 - **Injected Traits**: `Debug`, `Clone`, `Default`, `serde::Serialize`, `serde::Deserialize`, `sqlx::Type`.
+- **Custom DDL / Bypassing Default DDL**: You can use `rawsql = "..."` (supporting `{type_name}` placeholder) to inject custom type definitions or extension creation statements.
 
 #### Usage Example
 ```rust
@@ -77,6 +78,12 @@ pub enum Status {
     #[default]
     Inactive,
 }
+
+// Example wrapping an extension type (e.g. citext) with custom raw DDL:
+#[PgType]
+#[pgtype(name = "citext", rawsql = "CREATE EXTENSION IF NOT EXISTS citext;")]
+pub struct CiText(pub String);
+```
 ```
 
 ---

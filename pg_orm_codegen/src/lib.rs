@@ -19,6 +19,7 @@ enum FileType {
 struct ParsedPgType {
     name: String,
     is_public: bool,
+    rawsql: Option<String>,
 }
 
 impl Default for ParsedPgType {
@@ -26,6 +27,7 @@ impl Default for ParsedPgType {
         Self {
             name: String::new(),
             is_public: true,
+            rawsql: None,
         }
     }
 }
@@ -47,6 +49,9 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
                 } else if meta.path.is_ident("public") {
                     let val: syn::LitBool = meta.value().unwrap().parse().unwrap();
                     type_meta.is_public = val.value;
+                } else if meta.path.is_ident("rawsql") {
+                    let val: syn::LitStr = meta.value().unwrap().parse().unwrap();
+                    type_meta.rawsql = Some(val.value());
                 }
                 Ok(())
             });
@@ -60,13 +65,25 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
     let is_pub = type_meta.is_public;
     let type_name_str = &type_meta.name;
 
-    let sql_ddl_stream = match &input.data {
-        Data::Enum(e) => generate_enum_ddl(&type_meta, e),
-        Data::Struct(s) => match &s.fields {
-            Fields::Named(fields) => generate_composite_ddl(&type_meta, fields),
-            _ => panic!("PgType on structs requires named fields"),
-        },
-        _ => panic!("PgType only supports Enums and Structs"),
+    let sql_ddl_stream = if let Some(raw) = &type_meta.rawsql {
+        let safe_raw = raw.replace("{type_name}", "{}");
+        quote! {
+            static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            DDL.get_or_init(|| {
+                let full_name = <Self as pg_orm::PgType>::get_schema_type_name();
+                format!(#safe_raw, full_name)
+            }).as_str()
+        }
+    } else {
+        match &input.data {
+            Data::Enum(e) => generate_enum_ddl(&type_meta, e),
+            Data::Struct(s) => match &s.fields {
+                Fields::Named(fields) => generate_composite_ddl(&type_meta, fields),
+                Fields::Unnamed(_) => quote! { "" },
+                Fields::Unit => quote! { "" },
+            },
+            _ => panic!("PgType only supports Enums and Structs"),
+        }
     };
 
     // =========================================================

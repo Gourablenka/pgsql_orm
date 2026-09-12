@@ -120,3 +120,20 @@ where
         Ok(LTree { tree })
     }
 }
+
+// ==========================================
+// 5. PgType Implementation
+// ==========================================
+impl<T: ToString + Clone + Send + Sync + 'static> crate::pgtype::pg_type::PgType for LTree<T> {
+    fn type_name() -> &'static str {
+        "ltree"
+    }
+
+    fn is_public() -> bool {
+        true
+    }
+
+    fn sql_ddl() -> &'static str {
+        "CREATE EXTENSION IF NOT EXISTS ltree;"
+    }
+}
