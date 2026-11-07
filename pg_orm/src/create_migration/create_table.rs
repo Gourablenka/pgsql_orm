@@ -65,7 +65,7 @@ impl CreateTable {
             let con_id = target_tab.replace(".", "_");
 
             let sql = format!(
-                "ADD CONSTRAINT {con_id}_{fk_col}_fk FOREIGN KEY ({self_col}) REFERENCES {target_tab}({fk_col})"
+                "ADD CONSTRAINT {con_id}_{self_col}_{fk_col}_fk FOREIGN KEY ({self_col}) REFERENCES {target_tab}({fk_col})"
             );
 
             sql_list.push(sql);
@@ -117,7 +117,7 @@ pub mod partition_kind {
             self
         }
     }
-    impl<T: Column+ std::fmt::Debug> BuildTabPart for Range<T> {
+    impl<T: Column + std::fmt::Debug> BuildTabPart for Range<T> {
         fn new() -> Self {
             Self {
                 sql: String::new(),
@@ -155,7 +155,7 @@ pub mod partition_kind {
             self
         }
     }
-    impl<T: Column+ std::fmt::Debug> BuildTabPart for List<T> {
+    impl<T: Column + std::fmt::Debug> BuildTabPart for List<T> {
         fn new() -> Self {
             Self {
                 sql: String::new(),
@@ -189,7 +189,7 @@ pub mod partition_kind {
             self
         }
     }
-    impl<T: Column+ std::fmt::Debug> BuildTabPart for Hash<T> {
+    impl<T: Column + std::fmt::Debug> BuildTabPart for Hash<T> {
         fn new() -> Self {
             Self {
                 sql: String::new(),
@@ -213,7 +213,7 @@ pub mod partition_kind {
             self
         }
     }
-    impl<T: Column+ std::fmt::Debug> BuildTabPart for Default<T> {
+    impl<T: Column + std::fmt::Debug> BuildTabPart for Default<T> {
         fn new() -> Self {
             Self {
                 sql: String::new(),
@@ -240,7 +240,7 @@ pub mod partition_kind {
         }
     }
 
-    pub trait BuildTabPart:Debug {
+    pub trait BuildTabPart: Debug {
         fn new() -> Self;
         fn is_partitioned() -> bool {
             true

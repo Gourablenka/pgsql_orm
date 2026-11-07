@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sqlx::{Error, Executor, PgPool, Postgres};
 
 use crate::{
     create_migration::init::CreateMigration, pgtable::pg_table::PgTable, pgtype::pg_type::PgType,
 };
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Migration {
     dbname: String,
     schema: String,
@@ -52,8 +53,6 @@ impl Migration {
     }
 
     pub fn get_schema_prefix(&self) -> String {
-        // 2. Optimization: You NEVER need to `.clone()` variables inside `format!`.
-        // The format macro automatically borrows them by reference.
         format!("{}.{}", self.schema, self.prefix)
     }
 

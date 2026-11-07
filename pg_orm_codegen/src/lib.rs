@@ -62,7 +62,11 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
         type_meta.name = snake_name.clone();
     }
 
-    let is_pub = type_meta.is_public;
+    let is_pub = if type_meta.is_public {
+        quote!(pg_orm::PubType::Pub)
+    } else {
+        quote!(pg_orm::PubType::Pri)
+    };
     let type_name_str = &type_meta.name;
 
     let sql_ddl_stream = if let Some(raw) = &type_meta.rawsql {
@@ -70,7 +74,7 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
         quote! {
             static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             DDL.get_or_init(|| {
-                let full_name = <Self as pg_orm::PgType>::get_schema_type_name();
+                let full_name = <Self as pg_orm::PgTypeCast>::get_schema_type_name();
                 format!(#safe_raw, full_name)
             }).as_str()
         }
@@ -112,16 +116,13 @@ pub fn generate_pg_type(mut input: DeriveInput) -> TokenStream {
         #input // The struct with all auto-injected attributes!
 
         impl pg_orm::PgType for #struct_name {
-            fn type_name() -> &'static str {
-                #type_name_str
-            }
-
-            fn is_public() -> bool {
-                #is_pub
-            }
-
-            fn sql_ddl() -> &'static str {
+                fn sql_ddl() -> &'static str {
                 #sql_ddl_stream
+            }
+        }
+        impl pg_orm::IsPublic for #struct_name {
+            fn is_public() -> pg_orm::PubType {
+                #is_pub
             }
         }
 
@@ -157,7 +158,7 @@ fn generate_enum_ddl(_type_meta: &ParsedPgType, enum_data: &syn::DataEnum) -> To
     quote! {
         static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         DDL.get_or_init(|| {
-            let full_name = <Self as pg_orm::PgType>::get_schema_type_name();
+            let full_name = <Self as pg_orm::PgTypeCast>::get_schema_type_name();
             format!(#ddl_string, full_name)
         }).as_str()
     }
@@ -206,7 +207,7 @@ fn generate_composite_ddl(_type_meta: &ParsedPgType, fields: &syn::FieldsNamed) 
     quote! {
         static DDL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         DDL.get_or_init(|| {
-            let full_name = <Self as pg_orm::PgType>::get_schema_type_name();
+            let full_name = <Self as pg_orm::PgTypeCast>::get_schema_type_name();
             format!(#ddl_template, full_name, #(#format_args),*)
         }).as_str()
     }

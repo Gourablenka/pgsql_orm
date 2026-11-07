@@ -52,7 +52,7 @@ impl<T: PgTable> Buildable for Update<T> {
             return Err(QueryBuildError::UpdateSet);
         }
 
-        let table = format!("{}_{}", migration.get_prefix(), T::table_name());
+        let table = format!("{}_{}", migration.get_schema_prefix(), T::table_name());
         let mut args = PgArguments::default();
         let mut sql = format!("UPDATE {table} SET ");
 

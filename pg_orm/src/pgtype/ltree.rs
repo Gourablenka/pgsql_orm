@@ -3,6 +3,9 @@ use sqlx::{Decode, Encode, Postgres, Type, ValueRef};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::str::FromStr;
 
+use crate::pgtype::pg_type::IsPublic;
+use crate::pgtype::pg_type::PubType;
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LTree<T> {
     pub tree: Vec<T>,
@@ -11,6 +14,20 @@ pub struct LTree<T> {
 impl<T> LTree<T> {
     pub fn new(tree: Vec<T>) -> Self {
         Self { tree }
+    }
+}
+impl<T> LTree<T>
+where
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    pub fn from_str(value: &str, separator: &str) -> Result<Self, T::Err> {
+        let tree = value
+            .split(separator)
+            .map(|part| part.parse::<T>())
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Self { tree })
     }
 }
 
@@ -120,19 +137,15 @@ where
         Ok(LTree { tree })
     }
 }
-
+impl<T: ToString + Clone + Send + Sync + 'static> IsPublic for LTree<T> {
+    fn is_public() -> super::pg_type::PubType {
+        PubType::Inb
+    }
+}
 // ==========================================
 // 5. PgType Implementation
 // ==========================================
 impl<T: ToString + Clone + Send + Sync + 'static> crate::pgtype::pg_type::PgType for LTree<T> {
-    fn type_name() -> &'static str {
-        "ltree"
-    }
-
-    fn is_public() -> bool {
-        true
-    }
-
     fn sql_ddl() -> &'static str {
         "CREATE EXTENSION IF NOT EXISTS ltree;"
     }

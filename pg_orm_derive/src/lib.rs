@@ -1,15 +1,14 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input,ItemStruct,Fields, DeriveInput};
-
+use syn::{DeriveInput, Fields, ItemStruct, parse_macro_input};
 
 #[proc_macro_attribute]
 pub fn PgTable(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // Parse the entire struct attached to the macro
     let input = parse_macro_input!(item as DeriveInput);
-    
+
     let expanded = pg_orm_codegen::pgtablee::generate_pg_table(input);
-    
+
     TokenStream::from(expanded)
 }
 
@@ -17,13 +16,10 @@ pub fn PgTable(_attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn PgType(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // We parse the item exactly like a derive input!
     let input = parse_macro_input!(item as DeriveInput);
-    
+
     let expanded = pg_orm_codegen::generate_pg_type(input);
     TokenStream::from(expanded)
 }
-
-
-
 
 #[proc_macro_attribute]
 pub fn FromRRow(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -33,7 +29,7 @@ pub fn FromRRow(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
     // Extract the field names from the struct
     let mut column_names = Vec::new();
-    
+
     match &input.fields {
         Fields::Named(fields_named) => {
             for field in &fields_named.named {
@@ -45,8 +41,8 @@ pub fn FromRRow(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
         _ => {
             return syn::Error::new_spanned(
-                &input.ident, 
-                "#[returning_columns] can only be used on structs with named fields"
+                &input.ident,
+                "#[returning_columns] can only be used on structs with named fields",
             )
             .to_compile_error()
             .into();
@@ -56,7 +52,7 @@ pub fn FromRRow(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // Generate the output Rust code
     let expanded = quote! {
         // 1. Re-emit the struct and derive sqlx::FromRow for Postgres compatibility
-        #[derive(sqlx::FromRow,Debug,Clone,serde::Deserialize)]
+        #[derive(sqlx::FromRow,Debug,Clone,serde::Deserialize,serde::Serialize)]
         #input
 
         // 2. Implement the FromRRow trait

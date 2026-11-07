@@ -27,16 +27,22 @@ impl CreateMigration {
     }
 
     pub fn add_type<T: PgType>(&mut self) {
-        let _type = CreateType::new(T::type_name(), T::is_public(), T::sql_ddl());
+        let _type = CreateType::new(T::type_name().as_str(), T::is_public(), T::sql_ddl());
         self.type_list.push(_type);
     }
 
     pub fn add_table<D: PgTable>(&mut self) {
         let base_name = D::table_name().to_string();
         let prefix = self.migration.get_schema_prefix();
+        let mod_prefix = "";
+        let prefixed_name;
+        if mod_prefix.is_empty() {
+            prefixed_name = format!("{}_{}", prefix, base_name);
+        } else {
+            prefixed_name = format!("{}_{}_{}", prefix, mod_prefix, base_name);
+        }
 
         // 1. Calculate the final prefixed name for this table
-        let prefixed_name = format!("{}_{}", prefix, base_name);
 
         // 2. Register it so other tables can find it during FK resolution
         self.table_registry.insert(base_name.clone(), prefixed_name);

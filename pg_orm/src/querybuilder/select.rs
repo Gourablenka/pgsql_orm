@@ -213,7 +213,7 @@ impl<T: PgTable> Select<T> {
 #[async_trait::async_trait]
 impl<T: PgTable> Buildable for Select<T> {
     fn build_sql(self, migration: &Migration) -> Result<(String, PgArguments), QueryBuildError> {
-        let table = format!("{}_{}", migration.get_prefix(), T::table_name());
+        let table = format!("{}_{}", migration.get_schema_prefix(), T::table_name());
 
         // Finalize columns: Replace `{table}` placeholders with the dynamically prefixed table name
         let select_cols = if self.select_clause.is_empty() {
@@ -228,7 +228,7 @@ impl<T: PgTable> Buildable for Select<T> {
         let mut sql = format!("SELECT {select_cols} FROM {table}");
 
         for j in &self.joins {
-            let right_table = format!("{}_{}", migration.get_prefix(), j.table_name);
+            let right_table = format!("{}_{}", migration.get_schema_prefix(), j.table_name);
             write!(
                 sql,
                 " {} {right_table} ON {table}.{} = {right_table}.{}",

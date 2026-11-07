@@ -67,7 +67,7 @@ impl<T: PgTable> Buildable for Insert<T> {
             self.rows.push(std::mem::take(&mut self.current));
         }
 
-        let table = format!("{}_{}", migration.get_prefix(), T::table_name());
+        let table = format!("{}_{}", migration.get_schema_prefix(), T::table_name());
         let mut args = PgArguments::default();
         let mut rows = self.rows.into_iter();
 

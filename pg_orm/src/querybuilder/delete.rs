@@ -42,7 +42,7 @@ impl<T: PgTable> Delete<T> {
 #[async_trait::async_trait]
 impl<T: PgTable> Buildable for Delete<T> {
     fn build_sql(self, migration: &Migration) -> Result<(String, PgArguments), QueryBuildError> {
-        let table = format!("{}_{}", migration.get_prefix(), T::table_name());
+        let table = format!("{}_{}", migration.get_schema_prefix(), T::table_name());
 
         if self.condition.is_empty() && !self.allow_unconditional {
             return Err(QueryBuildError::MissingWhereClause(T::table_name()));

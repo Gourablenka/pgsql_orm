@@ -338,7 +338,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         } else if let Some(mapped) = get_default_sql_type(&type_name_str) {
             quote! { #mapped.to_string() }
         } else {
-            quote! { <#type_node as sqlx::Type<sqlx::Postgres>>::type_info().to_string() }
+            quote! { <#type_node as pg_orm::PgTypeCast>::get_schema_type_name() }
         };
 
         quote! {
@@ -434,11 +434,11 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
         });
 
     let pg_row_update = quote! {
-        #[derive(Default)]
+        #[derive(Default,Clone)]
         #struct_vis struct #insert_name {
             #(#insert_fields,)*
         }
-        #[derive(Default)]
+        #[derive(Default,Clone)]
         #struct_vis struct #update_name {
             #(#update_fields,)*
         }
@@ -467,6 +467,7 @@ pub fn generate_pg_table(mut input: DeriveInput) -> TokenStream {
     };
 
     let final_code = quote! {
+
         #clean_struct
         #columns_module
         #create_table_impl
